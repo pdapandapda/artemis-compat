@@ -9,4 +9,6 @@ defaults intact when adding embedded build options. Do not introduce Flutter or
 downstream product dependencies into the engine. Validate the actual Tyranor-Next
 Activity/plugin contract as well as the original shell; dynamic export names alone
 do not establish JNI compatibility. See the embedded-host section in `AGENT.md`
-and `docs/embedding.md` for build and regression requirements.
+and `docs/embedding.md` for build and regression requirements. The Linux desktop
+GLES/ALSA backends and GLFW host are additive; keep macOS, ANGLE, Android and
+existing desktop default behavior intact when changing that boundary.

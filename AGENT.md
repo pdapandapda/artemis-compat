@@ -134,8 +134,12 @@ jni / host（宿主壳）
 - **行为保持类重构**（tag 拆分、缓存引入）必须扩展对应回归：
   glyph_atlas_regressions 是范式（命中/未命中计数断言 + 页代数 + 不重叠）。
 - GL 路径默认零编译覆盖（tests 走桩）；涉及 GL 的改动在 mac 宿主
-  （`./build-mac/artemis-mac <游戏目录>`）冒烟，必要时开 `ARTC_TEST_GLES`
-  （需 ANGLE）或 `ARTC_TEST_CGL`（macOS 离屏 CGL，无需窗口/ANGLE）：
+  （`./build-mac/artemis-mac <游戏目录>`）或 Linux 宿主
+  （`./build-linux/artemis-linux <游戏目录>`）冒烟，必要时开 `ARTC_TEST_GLES`
+  （macOS 需 ANGLE；Linux 直接用系统 EGL/GLESv2）或 `ARTC_TEST_CGL`（macOS
+  离屏 CGL，无需窗口/ANGLE）。GLES 配置下只运行 GL 用例
+  （`compositor_regressions`、`font_style_regressions`），其余合成回归仍在默认
+  HEADLESS 配置执行：
   `cmake -B build-cgl -DARTC_BUILD_TESTS=ON -DARTC_TEST_CGL=ON && cmake --build build-cgl -j8 --target compositor_regressions && ./build-cgl/tests/compositor_regressions`。
 - mac 宿主支持开发用脚本化输入与快照（本地复现存/读档、渲染问题，不依赖真机）：
   `./build-mac/artemis-mac <游戏目录> --os android --tap x,y@frame --snapshot out.png@frame`（坐标是 1920x1080 stage 像素，frame 为 60fps 帧号；
@@ -149,6 +153,9 @@ jni / host（宿主壳）
 cmake -B build-test -DCMAKE_BUILD_TYPE=Release -DARTC_BUILD_TESTS=ON
 cmake --build build-test -j8 && ctest --test-dir build-test --output-on-failure
 cmake --build build-mac -j8 --target artemis-mac     # GL 路径编译
+cmake -S . -B build-linux -DCMAKE_BUILD_TYPE=Release && cmake --build build-linux -j8 --target artemis-linux
+cmake -B build-test-alsa -DARTC_BUILD_TESTS=ON -DARTC_AUDIO_BACKEND=ALSA -DARTC_GRAPHICS_BACKEND=HEADLESS
+cmake --build build-test-alsa -j8 && ctest --test-dir build-test-alsa --output-on-failure
 # Android（NDK 路径按本机调整）:
 cmake --build build-android -j8                      # libartemis.so
 grep -rn '#include "script/' src/render/             # 必须为空
@@ -324,7 +331,9 @@ rg 'make_unique<PackManager>|make_unique<LuaEngine>' src  # 只应命中 core/en
 - CMake 子工程默认只构建库，独立构建保持原默认宿主。图形提供者与音频后端
   显式选择，库依赖必须传递到最终链接；生产缺依赖时报错，不能暗中降为静音/无 GL。
 - 桌面 GL 适配只对该渲染后端启用，不能将 `__APPLE__` 等同于 macOS OpenGL。
-  iOS/ANGLE 使用 GLES 头和 GLSL ES，不能照搬 Cocoa macOS 宿主。
+  iOS/ANGLE 使用 GLES 头和 GLSL ES，不能照搬 Cocoa macOS 宿主。Linux 桌面
+  使用系统 EGL/GLESv2（GLSL ES 源码直接编译）与可选的显式 ALSA 后端，不改变
+  macOS Cocoa/ANGLE 和核心默认 HEADLESS/NULL 行为。
 - 新宿主配置采用可选参数，现有调用保持默认行为。独立存档目录、外部帧驱动、
   异步 UI 和场景恢复分别验证，不在构建重构里改变官方 Android 宿主策略。
 - 验证至少包括：宿主回归、真实 GL、嵌入消费者最终链接、Android 官方 `.so`

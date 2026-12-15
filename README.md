@@ -20,7 +20,7 @@ artemis-compat 按文件格式、接口、标签语义和输入／输出行为�
 | --- | --- | --- |
 | Android 共享库 | 保留 JNI／`ANativeActivity` 接口的 `libartemis.so` | Tyranor-Next、原始 Android 模板壳及其他 Android 宿主 |
 | CMake 嵌入 | `artemis::core`、可选择的图形与音频后端 | NextScene、HarmonyOS 宿主及其他自有运行时 |
-| 桌面开发工具 | `artc`；macOS 另提供 `artemis-mac` | 封包检查、脚本驱动、合成回归和真实 GL 调试 |
+| 桌面开发工具 | `artc`；macOS 提供 `artemis-mac`，Linux 提供 `artemis-linux` | 封包检查、脚本驱动、合成回归和真实 GL 调试 |
 
 引擎不依赖 Flutter 或特定下游产品。下游负责窗口、帧循环、平台呈现和应用交互，
 本仓库负责可复用的引擎语义与平台后端。
@@ -86,7 +86,7 @@ NextScene 在 HarmonyOS 上通过该接口将核心链接进 `libengine_api.so`�
                     │                         │
               Android 宿主              HarmonyOS / 其他宿主
 
-独立开发工具：artc（CLI）与 artemis-mac（Cocoa + OpenGL）
+独立开发工具：artc（CLI）、artemis-mac（Cocoa + OpenGL）与 artemis-linux（GLFW + EGL/GLES2）
 ```
 
 同一核心服务不同宿主，同时保持 Android 既有 JNI 签名和 NativeActivity 入口不变。
@@ -98,8 +98,8 @@ NextScene 在 HarmonyOS 上通过该接口将核心链接进 `libengine_api.so`�
 | 资源与配置 | pf8、多包补丁链、散装文件回退；`system.ini` 多平台配置 |
 | 脚本与输入 | Lua 5.1、iet／asb、表达式、事件过滤、键盘与触摸输入 |
 | 文本与图层 | 多行文本、ruby、描边、逐字显示、图层树、命中测试、拖拽、补间与过渡 |
-| 渲染 | GLES2 合成、移动端 GLSL、中间层蒙版／裁剪、PNG 快照；macOS 桌面 GL 适配 |
-| 音频与视频 | Vorbis 流式播放、BGM／SE／语音、声道控制与淡化；OpenSL ES、OHAudio、AudioUnit；FFmpeg 可选 |
+| 渲染 | GLES2 合成、移动端 GLSL、中间层蒙版／裁剪、PNG 快照；macOS 桌面 GL 适配；Linux 原生 EGL/GLES2 |
+| 音频与视频 | Vorbis 流式播放、BGM／SE／语音、声道控制与淡化；OpenSL ES、OHAudio、AudioUnit、ALSA；FFmpeg 可选 |
 | 存档 | Pluto 值图、BOWS／BOWG 导入、自有 ARCV 检查点与场景缩略图 |
 | E-mote | 部分 PSB／MDF、纹理解码、场景求值与播放能力；**不是完整 SDK 等价实现** |
 
@@ -132,6 +132,24 @@ cmake --build build-mac --target artemis-mac -j8
 ```
 
 宿主支持脚本化触摸和快照，可用于不依赖移动设备的渲染与存档调试。
+
+### Linux 原生宿主
+
+需要 pkg-config 及 GLFW 3、EGL、GLESv2（如 Mesa）开发包；ALSA 开发包可选，
+命中时宿主使用 ALSA 播放音频，否则退回静音桩。
+
+```bash
+cmake -S . -B build-linux -DCMAKE_BUILD_TYPE=Release
+cmake --build build-linux --target artemis-linux -j8
+./build-linux/artemis-linux "/path/to/game"  # 目录或 root.pfs；默认 --os windows
+```
+
+`artemis-linux` 使用 GLFW + EGL/GLES2 窗口，支持与 macOS 宿主相同的
+`--save-dir`、`--frames`/`--exit-at-frame`、`--tap x,y@frame` 和
+`--snapshot out.png@frame` 调试选项。`ARTC_GLFW_PLATFORM=x11|wayland` 可指定
+GLFW 后端（默认自动，失败时回退 X11），`ARTC_ALSA_DEVICE` 可指定 ALSA 设备
+（默认 `default`）。核心库仍可用 `ARTC_GRAPHICS_BACKEND=GLES` 和
+`ARTC_AUDIO_BACKEND=ALSA` 单独构建。
 
 ### artc CLI
 

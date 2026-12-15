@@ -89,6 +89,10 @@ elseif(_artc_audio STREQUAL "APPLE")
     set_source_files_properties(
         "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/apple/audio_apple.mm"
         PROPERTIES LANGUAGE OBJCXX)
+elseif(_artc_audio STREQUAL "ALSA")
+    # Linux desktop ALSA backend replaces the silent host stub.
+    list(REMOVE_ITEM ARTC_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/audio/audio.cpp")
+    list(APPEND ARTC_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/audio_alsa.cpp")
 endif()
 add_library(artemis_core STATIC ${ARTC_CORE_SOURCES})
 add_library(artemis::core ALIAS artemis_core)
@@ -147,6 +151,50 @@ if(ARTC_BUILD_MAC_HOST)
     endif()
 endif()
 
+# ---- native Linux desktop host (GLFW window + EGL/GLES2 + ALSA) ----
+set(_artc_linux_default OFF)
+if(_artc_standalone AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(_artc_linux_default ON)
+endif()
+option(ARTC_BUILD_LINUX_HOST "Build the native Linux desktop GL host" ${_artc_linux_default})
+if(ARTC_BUILD_LINUX_HOST AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "The Linux desktop host requires a Linux toolchain")
+endif()
+if(ARTC_BUILD_LINUX_HOST)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(ARTC_GLFW3 REQUIRED IMPORTED_TARGET glfw3)
+    pkg_check_modules(ARTC_LINUX_EGL REQUIRED IMPORTED_TARGET egl)
+    pkg_check_modules(ARTC_LINUX_GLESV2 REQUIRED IMPORTED_TARGET glesv2)
+    pkg_check_modules(ARTC_LINUX_ALSA QUIET IMPORTED_TARGET alsa)
+    find_package(Threads REQUIRED)
+
+    # The compositor is compiled with ARTC_HAS_GLES so the host uses the real
+    # Mesa GLES2 path. Audio uses ALSA when available, otherwise the stub.
+    set(ARTC_LINUX_HOST_SOURCES ${ARTC_CORE_SOURCES})
+    list(FILTER ARTC_LINUX_HOST_SOURCES EXCLUDE REGEX
+        "/src/audio/audio\\.cpp$|/src/platform/linux/audio_alsa\\.cpp$")
+    add_executable(artemis-linux ${ARTC_LINUX_HOST_SOURCES}
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/host/linux_main.cpp)
+    if(TARGET PkgConfig::ARTC_LINUX_ALSA)
+        target_sources(artemis-linux PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/audio_alsa.cpp)
+        target_compile_definitions(artemis-linux PRIVATE ARTC_AUDIO_ALSA=1)
+        target_link_libraries(artemis-linux PRIVATE PkgConfig::ARTC_LINUX_ALSA)
+        message(STATUS "artemis-linux audio: ALSA")
+    else()
+        target_sources(artemis-linux PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/audio/audio.cpp)
+        message(STATUS "artemis-linux audio: silent stub (libasound not found)")
+    endif()
+    target_include_directories(artemis-linux PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/render
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+    target_compile_features(artemis-linux PRIVATE cxx_std_17)
+    target_compile_definitions(artemis-linux PRIVATE ARTC_HAS_GLES=1)
+    target_link_libraries(artemis-linux PRIVATE artemis_deps
+        PkgConfig::ARTC_GLFW3 PkgConfig::ARTC_LINUX_EGL PkgConfig::ARTC_LINUX_GLESV2
+        Threads::Threads)
+endif()
+
 # ---- install rules (T3-1): downstream integration should not hand-copy so's
 include(GNUInstallDirs)
 install(TARGETS artemis_core lua51 ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
@@ -158,6 +206,9 @@ if(TARGET artc)
 endif()
 if(TARGET artemis-mac)
     install(TARGETS artemis-mac RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
+if(TARGET artemis-linux)
+    install(TARGETS artemis-linux RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/src/
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/artemis-compat

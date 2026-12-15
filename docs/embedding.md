@@ -16,8 +16,9 @@ add_subdirectory(third_party/artemis-compat)
 target_link_libraries(my_runtime PRIVATE artemis::core)
 ```
 
-As a subdirectory, CLI, JNI and Cocoa hosts default to off. A standalone macOS
-configure still builds the CLI and Cocoa host. `ARTC_BUILD_JNI=ON` builds the
+As a subdirectory, CLI, JNI, Cocoa and Linux hosts default to off. A standalone
+macOS configure still builds the CLI and Cocoa host; a standalone Linux configure
+builds the CLI and the GLFW/EGL Linux host. `ARTC_BUILD_JNI=ON` builds the
 original Android shared library from the same core and unchanged JNI sources.
 Lua and the core are position independent; platform libraries propagate to the
 final consumer. `tests/embedded_consumer` demonstrates a shared-library consumer
@@ -155,7 +156,7 @@ background/resume acceptance must be reported separately from fake-EGL tests.
 ## Backend selection
 
 `ARTC_GRAPHICS_BACKEND` accepts AUTO, HEADLESS, GLES or DESKTOP_GL.
-`ARTC_AUDIO_BACKEND` accepts AUTO, OPENSL, OHAUDIO, APPLE or NULL.
+`ARTC_AUDIO_BACKEND` accepts AUTO, OPENSL, OHAUDIO, APPLE, ALSA or NULL.
 
 | Platform | AUTO graphics | AUTO audio |
 | --- | --- | --- |
@@ -163,6 +164,7 @@ background/resume acceptance must be reported separately from fake-EGL tests.
 | OpenHarmony | GLES | OHAudio |
 | iOS | GLES | APPLE (AudioUnit RemoteIO) |
 | Desktop core | Headless | Null |
+| Linux desktop | GLES (explicit, or `artemis-linux`) | ALSA (explicit) |
 
 For macOS GLES tests, enable `ARTC_TEST_GLES` and provide ANGLE. Desktop OpenGL
 shader translation is selected by DESKTOP_GL, never merely by `__APPLE__`.
@@ -176,16 +178,51 @@ macOS desktop core still defaults to NULL audio. Its behavior checks live in
 `apple_audio_regressions` (macOS, needs a default output device). The Cocoa host
 is macOS-only.
 
+On Linux, GLES uses the system EGL/GLESv2 libraries discovered through pkg-config
+(Mesa's native GLES2 context accepts the engine's GLSL ES sources directly), so
+`ARTC_TEST_GLES=ON` runs `compositor_regressions` and `font_style_regressions`
+without ANGLE or an offscreen wrapper. The ALSA audio backend is explicit only:
+`ARTC_AUDIO_BACKEND=ALSA` requires libasound and links it through pkg-config; the
+Linux desktop core still defaults to NULL audio. Its behavior checks live in
+`alsa_audio_regressions` (configured only with ALSA, needs a default output
+device; override with `ARTC_ALSA_DEVICE`). The native Linux host
+`artemis-linux` always compiles the GLES renderer and selects ALSA when
+libasound is present, otherwise the silent stub.
+
 If the parent already owns EGL/GLES (for example ANGLE), set `ARTC_GLES_TARGET`
 to an existing interface target that supplies both matching headers and libraries.
 Do not mix the host's ANGLE context with system EGL/GLES entry points.
-Otherwise Android/OHOS use system EGL/GLES, and other GLES builds find
-`unofficial-angle` plus EGL/GLES headers through CMake's search paths.
+Otherwise Android/OHOS use system EGL/GLES, Linux desktop GLES uses pkg-config
+`egl`/`glesv2` (falling back to the `EGL`/`GLESv2` libraries), and other GLES
+builds find `unofficial-angle` plus EGL/GLES headers through CMake's search paths.
 
 `ARTC_ENABLE_FFMPEG` retains upstream's optional decoder behavior. Supply
 `FFMPEG_FOUND`, `FFMPEG_INCLUDE_DIRS` and `FFMPEG_LIBRARIES` when cross-compiling;
 on a native host pkg-config can discover it. Without FFmpeg, movie decoding is
 unavailable. Enabling the option alone does not prove a decoder was linked.
+
+## Linux desktop host
+
+`artemis-linux` is the native GLFW host mirroring the macOS host: one GLFW/EGL
+GLES2 window at the stage resolution, the same 60 Hz frame loop and redraw gate,
+the same normalized touch/key input model and the same scripted `--tap` and
+`--snapshot` debug options. It requires pkg-config plus GLFW 3, EGL and GLESv2
+development packages; libasound is optional and enables the ALSA backend
+(`ARTC_ALSA_DEVICE`, default `default`).
+
+```sh
+cmake -S . -B build-linux -DCMAKE_BUILD_TYPE=Release
+cmake --build build-linux --target artemis-linux -j8
+./build-linux/artemis-linux /path/to/root.pfs --os android --frames 120 \
+  --snapshot /tmp/frame.png@60
+```
+
+`ARTC_GLFW_PLATFORM=x11` or `wayland` forces a GLFW backend; the default tries
+the platform default and falls back to X11. Native `[dialog]` requests use
+zenity or kdialog when a display is present, accepting message-only boxes
+automatically, and fall back to a terminal prompt (or cancel input/confirm
+requests when non-interactive). Passing a parent directory or `root.pfs` and an
+explicit save directory follows the same host contract as the other hosts.
 
 ## Session ownership
 

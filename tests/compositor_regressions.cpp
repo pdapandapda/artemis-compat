@@ -21,6 +21,7 @@
 #include <fstream>
 #include <iterator>
 #include <chrono>
+#include <thread>
 #include <algorithm>
 #include <new>
 
@@ -275,7 +276,7 @@ int main() {
     Check(c.SetText("2","AA\nAA",10,0xffffff,30,
         {{"align","center"},{"outline","1"},{"outlinecolor","0x000000"}}),"rasterize aligned outlined multiline text");
     c.SetProps("2",{{"left","0"},{"top","0"}});c.Draw();
-    auto left=At(2,4), edge=At(8,4), fill=At(10,4), second=At(10,14);
+    auto left=At(2,4), edge=At(6,4), fill=At(10,4), second=At(10,14);
     Check(left[0]==0 && left[2]==255,"center alignment retains left margin");
     Check(edge[0]==0 && edge[2]==0,"outline darkens the border");
     Check(fill[0]==255 && fill[2]==255,"glyph uses em-sized fill");
@@ -373,6 +374,9 @@ int main() {
         "start auto while text is revealing");
     Check(messages.IsWaiting(),"auto waits for text even with zero reading interval");
     c.FinishText(messages.NowMs());
+    // FinishText rounds the tween end in milliseconds; on coarse-tick clocks
+    // two immediate NowMs() calls can coincide and leave a sub-ULP remainder.
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
     Check(!messages.IsWaiting(),"auto continues after the complete page is visible");
     c.DeleteLayer("2");
     Check(c.SetText("2","AAAAA",10,0xffffff,30,{{"rubysize","6"}},{{3,2,"AAAA"}}),

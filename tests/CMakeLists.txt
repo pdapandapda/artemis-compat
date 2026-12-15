@@ -89,6 +89,15 @@ if(ARTC_PLATFORM_DEFINES AND "ARTC_AUDIO_APPLE=1" IN_LIST ARTC_PLATFORM_DEFINES)
     add_test(NAME apple_audio_regressions COMMAND apple_audio_regressions)
 endif()
 
+# Linux ALSA output follows the same behavior contract as the Apple backend.
+if(ARTC_PLATFORM_DEFINES AND "ARTC_AUDIO_ALSA=1" IN_LIST ARTC_PLATFORM_DEFINES)
+    add_executable(alsa_audio_regressions alsa_audio_regressions.cpp)
+    target_compile_definitions(alsa_audio_regressions PRIVATE
+        ARTC_TEST_DATA="${ARTC_TEST_DATA_DIR}")
+    target_link_libraries(alsa_audio_regressions PRIVATE artemis_core)
+    add_test(NAME alsa_audio_regressions COMMAND alsa_audio_regressions)
+endif()
+
 add_executable(asb_runner_regressions asb_runner_regressions.cpp)
 target_link_libraries(asb_runner_regressions PRIVATE artemis_core)
 add_test(NAME asb_runner_regressions COMMAND asb_runner_regressions)
