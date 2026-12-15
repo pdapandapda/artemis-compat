@@ -368,6 +368,20 @@ int main() {
         "e:tag{'/chgmsg'}", "recreate named message"), "new named page after delete"); c.Draw();
     Check(At(9,4)[0]==0, "deleting a named layer clears its saved page");
     c.DeleteLayer("namedmsg");
+    // The ADV framework hides the message layers with [chgmsg][sceout] while
+    // a right-click menu / backlog is open and restores them with [scein].
+    // The page must be hidden (not cleared) and come back unchanged.
+    Check(messages.DoString("e:tag{'chgmsg',id='sceout.msg',layered=0}; "
+        "e:tag{'font',face='font.ttf',size=10,width=30}; e:tag{'print',data='A'}; "
+        "e:tag{'sceout'}; e:tag{'/chgmsg'}", "hide message layer"),
+        "sceout hides the selected message layer");
+    c.Draw();
+    Check(At(3,4)[0]==0, "sceout removes rendered text from the scene");
+    Check(messages.DoString("e:tag{'chgmsg',id='sceout.msg'}; e:tag{'scein'}; e:tag{'/chgmsg'}",
+        "restore message layer"), "scein restores the selected message layer");
+    c.Draw();
+    Check(At(3,4)[0]==255, "scein brings the same page back without reprinting");
+    c.DeleteLayer("sceout.msg");
     {
         artc::LuaEngine nested_messages;
         Check(nested_messages.Init(&packs,ini,"android",32,32,&c), "nested messages init");

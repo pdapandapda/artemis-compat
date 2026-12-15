@@ -170,6 +170,26 @@ const char *kCallLuaVarScript =
     "[lua]\nassert(calllua_hits == 1)\n[/lua]\n"
     "[stop]\n";
 
+const char *kMacroPriorityScript =
+    "[lua]\n"
+    "macro_hits = 0\n"
+    "tags = tags or {}\n"
+    "function tags.autosave(e, p)\n"
+    "  if p.allow then return 0 end\n"
+    "  return 1\n"
+    "end\n"
+    "e:setTagFilter(tags)\n"
+    "[/lua]\n"
+    "[autosave allow=\"1\"]\n"
+    "[タイトル]\n"
+    "[stop]\n"
+    "*autosave\n"
+    "[var name=\"t.macro_hit\" data=\"autosave\"]\n"
+    "[return]\n"
+    "*タイトル\n"
+    "[var name=\"t.macro_hit\" data=\"タイトル\"]\n"
+    "[return]\n";
+
 const char *kPositionalScript =
     "[lua]\n"
     "e:tag{'var', name='t.filtered', data='resolved-value'}\n"
@@ -210,6 +230,7 @@ int main() {
             {"positional.iet", kPositionalScript},
             {"callluavar.iet", kCallLuaVarScript},
             {"text.iet", kTextScript},
+            {"macropriority.iet", kMacroPriorityScript},
             {"main.iet", kMenuQueueScript},
             {"menu.iet", kMenuQueueMenu},
         });
@@ -473,6 +494,22 @@ int main() {
         Check(lua.DoString("assert(text_seen == 'print:正文|lineend|')",
                            "scenario text dispatch"),
               "raw text line becomes print data without the lineend tag");
+    }
+
+    // ---- 7b) framework tag handlers win over same-named macros ------------
+    {
+        artc::LuaEngine lua;
+        Check(lua.Init(&packs, ini, "android", 1280, 720), "lua init (macro priority)");
+        artc::AsbRunner runner;
+        runner.SetPackSource(&packs);
+        runner.SetLuaEngine(&lua);
+        Check(runner.Jump("macropriority.iet", ""), "load macro priority fixture");
+        for (int i = 0; i < 60 && runner.Loaded() && !runner.Halted(); ++i)
+            runner.ExecuteLine(lua);
+        Check(runner.Halted(), "macro priority fixture reaches [stop]");
+        Check(lua.DoString("assert(e:var('t.macro_hit') == 'タイトル')",
+                           "macro priority hit"),
+              "framework tags.autosave wins over the same-named macro label");
     }
 
     // ---- 8) event jump freezes caller click-wait queue --------------------

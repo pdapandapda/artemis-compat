@@ -146,7 +146,7 @@ LuaEngine::TagTable() {
         // Recognized engine-informational / config tags: the framework owns
         // their UI, so store nothing and let the script continue instead of
         // dispatching them as unknown.
-        {"scein", &LuaEngine::TagNoOp},          {"sceout", &LuaEngine::TagNoOp},
+        {"scein", &LuaEngine::TagSceIn},         {"sceout", &LuaEngine::TagSceOut},
         {"backlog", &LuaEngine::TagNoOp},         {"alreadyread", &LuaEngine::TagNoOp},
         {"writebacklog", &LuaEngine::TagNoOp},   {"rclick", &LuaEngine::TagNoOp},
         {"sysshow", &LuaEngine::TagNoOp},         {"syshide", &LuaEngine::TagNoOp},
@@ -154,6 +154,7 @@ LuaEngine::TagTable() {
         {"repeatedly", &LuaEngine::TagNoOp},      {"autoskip_disable", &LuaEngine::TagNoOp},
         {"macroadd", &LuaEngine::TagNoOp},        {"macrodel", &LuaEngine::TagNoOp},
         {"loading", &LuaEngine::TagNoOp},         {"saving", &LuaEngine::TagNoOp},
+        {"autosave", &LuaEngine::TagNoOp},
         // message-layer text pipeline
         {"fontdefault", &LuaEngine::TagFontDefault},
         {"fontinit", &LuaEngine::TagFontInit},

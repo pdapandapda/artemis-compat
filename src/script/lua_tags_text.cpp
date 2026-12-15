@@ -156,6 +156,22 @@ bool LuaEngine::TagChgMsg(const std::string &tag, TagAttrs &m) {
     return true;
 }
 
+// [chgmsg id=...][sceout][/chgmsg] hides the selected message layer's
+// rendered page without clearing it. The ADV framework uses this around
+// message-window hide (right-click menu, backlog, config) and pairs it with
+// [scein] on the way back, so the current page survives the round trip.
+bool LuaEngine::TagSceOut(const std::string &tag, TagAttrs &m) {
+    if (!compositor_ || msg_layer_.empty()) return false;
+    compositor_->SetProps(msg_layer_, {{"visible", "0"}});
+    return true;
+}
+
+bool LuaEngine::TagSceIn(const std::string &tag, TagAttrs &m) {
+    if (!compositor_ || msg_layer_.empty()) return false;
+    compositor_->SetProps(msg_layer_, {{"visible", "1"}});
+    return true;
+}
+
 bool LuaEngine::TagScetween(const std::string &tag, TagAttrs &m) {
     if (!compositor_) return false;
     compositor_->SetTextTween(msg_layer_, m);

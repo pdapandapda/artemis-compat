@@ -778,8 +778,15 @@ bool AsbRunner::ExecuteOneLine(LuaEngine& lua) {
         // when the macro frame returns.
         size_t macro_pc = 0;
         std::string macro_file;
-        if (FindLabel(line.command, &macro_pc) ||
-            ResolveGlobalLabel(line.command, &macro_file)) {
+        // A registered framework tag (tags.<name> filter or Lua global) wins
+        // over a same-named macro label. first.iet's [autosave allow="1"]
+        // enables autosave; system.iet happens to define a *autosave macro
+        // that performs the actual save. Running that macro at boot
+        // overwrote the player's autosave slot with the title/boot state, so
+        // "Continue" then reloaded the title instead of the saved scene.
+        if (!lua.HasTagHandler(line.command) &&
+            (FindLabel(line.command, &macro_pc) ||
+             ResolveGlobalLabel(line.command, &macro_file))) {
             if (macro_file.empty()) macro_file = current_file_;
             lua.PushVarScope(line.attrs);
             const size_t depth = callstack_.size();

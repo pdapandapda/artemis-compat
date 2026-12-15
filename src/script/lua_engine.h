@@ -69,6 +69,12 @@ public:
     bool DispatchTag(const std::string &tag,
                      const std::vector<std::pair<std::string, std::string>> &attrs,
                      bool apply_filter = true);
+    // True when the tag has a framework `tags.<name>` filter or a Lua global
+    // function of that name. The script runner checks this before treating a
+    // bracket tag as a text .iet macro label: framework tags such as
+    // [autosave allow="1"] share a name with a macro label in system.iet and
+    // must dispatch through the tag filter rather than run the macro.
+    bool HasTagHandler(const std::string &tag) const;
     std::string ResolveValue(const std::string& value) const;
 
     // Macro variable scopes (text .iet KAG-style macros): the script runner
@@ -374,6 +380,8 @@ private:
     bool TagFontClose(const std::string &tag, TagAttrs &m);
     bool TagGlyph(const std::string &tag, TagAttrs &m);
     bool TagChgMsg(const std::string &tag, TagAttrs &m);
+    bool TagSceOut(const std::string &tag, TagAttrs &m);
+    bool TagSceIn(const std::string &tag, TagAttrs &m);
     bool TagScetween(const std::string &tag, TagAttrs &m);
     bool TagChgMsgEnd(const std::string &tag, TagAttrs &m);
     bool TagRp(const std::string &tag, TagAttrs &m);

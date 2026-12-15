@@ -2673,6 +2673,24 @@ int LuaEngine::l_setTagFilter(lua_State *L) {
     return 0;
 }
 
+bool LuaEngine::HasTagHandler(const std::string &tag) const {
+    if (!L_ || tag.empty()) return false;
+    if (tag_filter_ref_ >= 0) {
+        lua_rawgeti(L_, LUA_REGISTRYINDEX, tag_filter_ref_);
+        if (lua_istable(L_, -1)) {
+            lua_getfield(L_, -1, tag.c_str());
+            const bool function = lua_isfunction(L_, -1) != 0;
+            lua_pop(L_, 1);
+            if (function) { lua_pop(L_, 1); return true; }
+        }
+        lua_pop(L_, 1);
+    }
+    lua_getglobal(L_, tag.c_str());
+    const bool function = lua_isfunction(L_, -1) != 0;
+    lua_pop(L_, 1);
+    return function;
+}
+
 bool LuaEngine::DispatchTag(const std::string &tag,
                             const std::vector<std::pair<std::string, std::string>> &attrs,
                             bool apply_filter) {
