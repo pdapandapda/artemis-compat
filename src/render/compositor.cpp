@@ -21,6 +21,7 @@
 #endif
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <set>
 #include <cstdio>
@@ -2670,8 +2671,28 @@ bool CheckpointUint32(const std::string& value) {
     return number >= 0 && number <= UINT32_MAX && std::floor(number) == number;
 }
 
+// [lyprop color=...] accepts the game's raw 0xRRGGBB/AARRGGBB hex spellings
+// (`ffffff`, `FF000000`, `0x80000000`) as well as decimal 32-bit values.
+// The framework records the tag attributes verbatim in layer effect params, so
+// a real save scene round-trips such a color on a lyprop command.
+bool CheckpointLayerColor(const std::string& value) {
+    if (CheckpointUint32(value)) return true;
+    if (value.empty()) return false;
+    size_t i = 0;
+    if (value.size() > 2 && value[0] == '0' && (value[1] == 'x' || value[1] == 'X')) i = 2;
+    const size_t digits = value.size() - i;
+    if (digits == 0 || digits > 8) return false;
+    for (; i < value.size(); ++i) {
+        if (!std::isxdigit(static_cast<unsigned char>(value[i]))) return false;
+    }
+    return true;
+}
+
 bool CheckpointAttrs(const SavedCommand& command, std::string& error) {
     for (const auto& attr : command.attrs) {
+        const bool layer_hex_color =
+            command.name == "lyprop" && attr.first == "color" &&
+            CheckpointLayerColor(attr.second);
         if ((attr.first == "left" || attr.first == "top" || attr.first == "w" ||
              attr.first == "h" || attr.first == "width" || attr.first == "height" ||
              attr.first == "alpha" || attr.first == "size" || attr.first == "color" ||
@@ -2681,7 +2702,7 @@ bool CheckpointAttrs(const SavedCommand& command, std::string& error) {
              attr.first == "delay" || attr.first == "ease" || attr.first == "repeat" ||
              attr.first == "yoyo" || attr.first == "elapsed" || attr.first == "started" ||
              attr.first == "from_current" || attr.first == "loop" || attr.first == "z") &&
-            !CheckpointNumber(attr.second)) {
+            !CheckpointNumber(attr.second) && !layer_hex_color) {
             return CheckpointError(error, "invalid numeric scene attribute: " + attr.first);
         }
         if ((attr.first == "left" || attr.first == "top" || attr.first == "w" ||
@@ -2692,7 +2713,8 @@ bool CheckpointAttrs(const SavedCommand& command, std::string& error) {
             !CheckpointFloat32(attr.second)) {
             return CheckpointError(error, "scene float is out of range: " + attr.first);
         }
-        if (attr.first == "color" && !CheckpointUint32(attr.second)) {
+        if (attr.first == "color" && !layer_hex_color &&
+            !CheckpointUint32(attr.second)) {
             return CheckpointError(error, "scene color is out of range");
         }
     }

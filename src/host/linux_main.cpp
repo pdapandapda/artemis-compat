@@ -312,6 +312,12 @@ struct Engine {
 
     bool Boot() {
         if (!ctx || !ctx->Start()) return false;
+        // Start() creates a fresh LuaEngine; restore the host window's live
+        // fullscreen state before the boot script queries system="fullscreen".
+        // Otherwise a [reset] back to the title (which re-runs first.iet)
+        // reports windowed while the GLFW window is still fullscreen and the
+        // boot script's [exec command=fullscreen] toggles it off.
+        ctx->lua().SetFullscreen(g_window && glfwGetWindowMonitor(g_window) != nullptr);
         ctx->lua().SetDialogHandler([](artc::DialogRequest &req) -> bool {
             return ShowHostDialog(req);
         });

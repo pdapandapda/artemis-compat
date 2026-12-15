@@ -168,6 +168,41 @@ int main() {
               "assert(boot_branch == 'two' and boot_called == 1)", "boot branch result"),
           "boot runs only the taken branch and returns from a Lua-issued call");
     ctx.Shutdown();
+    // Hosts restore the live window fullscreen state before boot scripts
+    // query system="fullscreen": a reset back to the title must not report
+    // windowed while the host window is still fullscreen, and a windowed boot
+    // with a saved fullscreen preference still requests the toggle.
+    const auto fullscreen_boot = root / "boot-fullscreen";
+    fs::create_directories(fullscreen_boot);
+    write(fullscreen_boot, {{"system/first.iet", R"(
+    [var name="t.tmp" system="fullscreen"]
+    [if estimate="$t.tmp == 0"]
+        [exec command="fullscreen"]
+    [/if]
+    [stop]
+    )"}});
+    int fullscreen_requests = 0;
+    auto install_window_probe = [&]() {
+        ctx.lua().SetWindowHandler([&](const std::string &command) {
+            if (command == "fullscreen") ++fullscreen_requests;
+        });
+    };
+    Check(ctx.Open(fullscreen_boot.string(), "android") && ctx.Start(false),
+          "initialize fullscreen boot");
+    ctx.lua().SetFullscreen(true);
+    install_window_probe();
+    Check(ctx.BootFramework(), "boot with host fullscreen");
+    Check(fullscreen_requests == 0,
+          "boot sync keeps an already-fullscreen host window fullscreen");
+    ctx.Shutdown();
+    Check(ctx.Open(fullscreen_boot.string(), "android") && ctx.Start(false),
+          "reinitialize fullscreen boot");
+    ctx.lua().SetFullscreen(false);
+    install_window_probe();
+    Check(ctx.BootFramework(), "boot with host windowed");
+    Check(fullscreen_requests == 1,
+          "windowed boot applies the saved fullscreen preference");
+    ctx.Shutdown();
     // ResetSession retires the runner before lua_close executes __gc.
     // Finalizers may query the bridge but must not invoke retired flow hooks.
     const auto finalizer = root / "retired-runner-finalizer";

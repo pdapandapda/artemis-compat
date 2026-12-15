@@ -312,6 +312,21 @@ int main() {
         "recreate message"), "delete message layer"); c.Draw();
     Check(At(9,4)[0]==0, "deleting a layer clears its saved page");
     c.DeleteLayer("2");
+    // The ADV framework clears the restored scenario message with
+    // [lydel id="namedmsg"] / [lydel id="name"] after showing it; named message
+    // layers keep their rendered page visible until the next print/rp.
+    Check(messages.DoString("e:tag{'chgmsg',id='namedmsg',layered=0}; "
+        "e:tag{'font',face='font.ttf',size=10,width=30}; e:tag{'print',data='A'}; "
+        "e:tag{'/chgmsg'}", "named message"), "render named message layer"); c.Draw();
+    Check(At(3,4)[0]==255, "named message layer renders A");
+    Check(messages.DoString("e:tag{'lydel',id='namedmsg'}", "clear restored named message"),
+          "delete named message layer"); c.Draw();
+    Check(At(3,4)[0]==255,
+          "load_message lydel keeps the named message page visible");
+    Check(messages.DoString("e:tag{'chgmsg',id='namedmsg',layered=0}; e:tag{'print',data='A'}; "
+        "e:tag{'/chgmsg'}", "recreate named message"), "new named page after delete"); c.Draw();
+    Check(At(9,4)[0]==0, "deleting a named layer clears its saved page");
+    c.DeleteLayer("namedmsg");
     {
         artc::LuaEngine nested_messages;
         Check(nested_messages.Init(&packs,ini,"android",32,32,&c), "nested messages init");
@@ -1501,6 +1516,7 @@ int main() {
         Check(scene.LoadFont(name),"checkpoint scene font");
         Check(scene.LoadImage("bg","small.tga"),"checkpoint scene image");
         scene.SetProps("bg",{{"left","12"},{"top","34"},{"alpha","128"},{"visible","1"}});
+        scene.SetProps("bg",{{"color","FF000000"}});
         scene.SetMessageLayered("bg",false);
         Check(scene.SetText("adv","restored text",25,0xffffff,720,
                             {{"align","left"},{"outline","1"}}),"checkpoint scene text");
@@ -1514,8 +1530,16 @@ int main() {
         Check(scene.Layers().size()==2,"restored layer count");
         const auto& bg=scene.Layers().at(0);
         Check(bg.source_file=="small.tga" && bg.x==12 && bg.y==34 &&
-              bg.alpha>0.49f && bg.alpha<0.51f && bg.visible && bg.message_overlay,
-              "restore image semantics");
+              bg.alpha>0.49f && bg.alpha<0.51f && bg.visible && bg.message_overlay &&
+              bg.effect.parameters.count("color") &&
+              bg.effect.parameters.at("color")=="FF000000",
+              "restore image semantics including raw hex layer color");
+        auto bad_hex_color=commands;
+        for(auto& command:bad_hex_color)
+            if(command.name=="lyprop" && command.attrs.count("color"))
+                command.attrs["color"]="GG000000";
+        Check(!scene.RestoreScene(bad_hex_color,error),
+              "malformed lyprop hex color rejected before mutation");
         const auto& adv=scene.Layers().at(1);
         Check(adv.text=="restored text" && adv.text_size==25 &&
               adv.text_wrap_width==720 && adv.text_style.at("align")=="left",

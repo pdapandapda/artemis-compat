@@ -673,6 +673,19 @@ int main(int argc, char** argv) {
         Check(commands == std::vector<std::string>{"fullscreen", "fullscreen", "minimize"},
               "window handler receives fullscreen and minimize commands");
     }
+    {
+        artc::Compositor color_scene;
+        color_scene.Init(32, 32);
+        std::vector<artc::SavedCommand> rendered = {
+            {"lyprop", {{"id", "1.0.0.0.0"}, {"color", "FF000000"},
+                        {"left", "0"}, {"top", "0"}}}};
+        std::string color_error;
+        Check(color_scene.RestoreScene(rendered, color_error),
+              "checkpoint lyprop accepts the game's raw hex color");
+        rendered[0].attrs["color"] = "GG000000";
+        Check(!color_scene.RestoreScene(rendered, color_error),
+              "checkpoint lyprop rejects malformed hex colors");
+    }
     artc::Compositor compositor;
     compositor.SetProps("500.1", {{"w", "100"}, {"h", "100"}});
     const_cast<artc::Layer&>(compositor.Layers().front()).texture = 1;

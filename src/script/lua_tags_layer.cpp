@@ -12,6 +12,7 @@
 #include "render/video_player.h"
 #include "render/stb_image.h"
 #include "log/logger.h"
+#include <cctype>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -93,12 +94,30 @@ bool LuaEngine::TagLyTweenDel(const std::string &tag, TagAttrs &m) {
 
 bool LuaEngine::TagLyDel(const std::string &tag, TagAttrs &m) {
     if (!compositor_ || !m.count("id")) return false;
-    compositor_->DeleteLayer(m["id"]);
+    const std::string lid = m["id"];
+    const std::string pre = lid + ".";
+    // The ADV framework's load_message clears the restored scenario message
+    // with [lydel id="adv"] / [lydel id="name"] after showing it. Those are
+    // named (non-numeric, top-level) text-only message layers: drop the saved
+    // page buffer and event bindings, but keep the already-rendered glyph
+    // layer visible until the next [print]/[rp] replaces it; deleting the
+    // layer here blanked the loaded dialogue line. Numbered scene layers
+    // (e.g. "4") are still removed outright.
+    bool keep_rendered_text = false;
+    if (!lid.empty() && lid.find('.') == std::string::npos &&
+        !std::isdigit(static_cast<unsigned char>(lid[0]))) {
+        for (const auto &l : compositor_->Layers()) {
+            if (l.id == lid && l.source_file.empty() &&
+                (!l.text.empty() || !l.glyphs.empty())) {
+                keep_rendered_text = true;
+                break;
+            }
+        }
+    }
+    if (!keep_rendered_text) compositor_->DeleteLayer(lid);
     // Drop click handlers of the deleted subtree (like the title
     // button group "500"): otherwise stale buttons registered via
     // lyevent keep receiving hit-test hits inside the story.
-    const std::string lid = m["id"];
-    const std::string pre = lid + ".";
     for(auto it=videos_.begin();it!=videos_.end();) {
         if(it->first==lid || it->first.compare(0,pre.size(),pre)==0) it=videos_.erase(it);
         else ++it;
