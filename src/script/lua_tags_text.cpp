@@ -63,7 +63,14 @@ bool LuaEngine::TagIndentRaw(lua_State *L) {
 bool LuaEngine::TagFont(const std::string &tag, TagAttrs &m) {
     if (!compositor_) return false;
     // [fontdefault] supplies fallbacks for any attribute the tag omits.
+    // A layer that already has a registered font style merges the partial
+    // update (e.g. text_color's `[font size=...]` before each page) onto its
+    // own style, so position/width/alignment from init_adv_font survive.
     std::map<std::string, std::string> merged = font_defaults_;
+    if (!msg_layer_.empty()) {
+        const auto existing = font_of_.find(msg_layer_);
+        if (existing != font_of_.end()) merged = existing->second;
+    }
     for (const auto &kv : m) merged[kv.first] = kv.second;
     // Load the face once. The tag restyles the CURRENT chgmsg layer;
     // fonts with show=none belong to hidden/off-screen slots (e.g.

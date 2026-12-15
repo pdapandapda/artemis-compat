@@ -682,6 +682,14 @@ bool AsbRunner::ExecuteOneLine(LuaEngine& lua) {
     if (line.command == "\x02LUA") {
         if (!lua_chunks_loaded_) lua.DoString(attr("code"), "asb:lua");
     }
+    else if (line.command == "\x01TEXT") {
+        // Raw scenario text lines are `print` in the original engine: route
+        // them through the framework tag filter (tags.print handles page
+        // setup and click-wait, then calls the native print with data).
+        std::vector<std::pair<std::string, std::string>> print_attrs{
+            {"data", attr("text")}};
+        lua.DispatchTag("print", print_attrs);
+    }
     else if (line.command == "calllua") {
         // Framework convention fn(e, attrs) — the same shape TagCallLua uses
         // for e:tag{"calllua"}: the attribute table is param 2. load_start
@@ -828,6 +836,100 @@ bool ParseIetScript(const std::string &text, AsbScript *out) {
         }
     };
 
+    // Auto-insert directives at the top of scenario .txt files declare the
+    // tags the original editor/Runtime wires at line end and blank lines
+    // (`[行末]` / `[空行]` in the Artemis framework). Apply them while parsing
+    // so raw text lines get their [rt] line break and blank lines become the
+    // page-split/click-wait tags the framework's text pipeline expects.
+    std::string auto_lineend, auto_blank;
+    bool collecting_bracket = false;
+    std::string pending_bracket;
+    auto first_bracket_closed = [](const std::string &s) {
+        if (s.empty() || s[0] != '[') return false;
+        size_t depth = 0;
+        bool quoted = false;
+        for (size_t k = 0; k < s.size(); ++k) {
+            const char c = s[k];
+            if (quoted) { if (c == '"') quoted = false; continue; }
+            if (c == '"') { quoted = true; continue; }
+            if (c == '[') ++depth;
+            else if (c == ']') { --depth; if (depth == 0) return true; }
+        }
+        return false;
+    };
+    auto parse_bracket_expr = [&](const std::string &expr) {
+        size_t j = 0;
+        std::vector<std::string> groups;
+        bool balanced = true;
+        while (j < expr.size() && expr[j] == '[') {
+            size_t depth = 0, k = j;
+            bool in_quote = false;
+            for (; k < expr.size(); ++k) {
+                const char c = expr[k];
+                if (in_quote) { if (c == '"') in_quote = false; continue; }
+                if (c == '"') { in_quote = true; continue; }
+                if (c == '[') ++depth;
+                else if (c == ']') { --depth; if (depth == 0) { ++k; break; } }
+            }
+            if (depth != 0) { balanced = false; break; }
+            groups.push_back(expr.substr(j + 1, k - j - 2));
+            j = k;
+            while (j < expr.size() && (expr[j] == ' ' || expr[j] == '\t')) ++j;
+        }
+        std::string rest = expr.substr(j);
+        const size_t a = rest.find_first_not_of(" \t");
+        rest = (a == std::string::npos) ? std::string() : rest.substr(a);
+        if (!balanced || groups.empty() || (!rest.empty() && rest.rfind("//", 0) != 0))
+            return false;
+        if (groups.size() == 1) {
+            std::string tag;
+            std::vector<std::pair<std::string, std::string>> attrs;
+            ParseIetInstruction(groups[0], tag, attrs);
+            if (tag == "&autoinsert") {
+                std::string target, command;
+                for (const auto &kv : attrs) {
+                    if (kv.first == "target") target = kv.second;
+                    else if (kv.first == "command") command = kv.second;
+                }
+                if (command.size() >= 2 && command.front() == '[' && command.back() == ']')
+                    command = command.substr(1, command.size() - 2);
+                if (target == "lineend") auto_lineend = command;
+                else if (target == "blankline") auto_blank = command;
+                return true;
+            }
+        }
+        for (const auto &g : groups) {
+            AsbLine l;
+            ParseIetBracket(g, &l);
+            emit(std::move(l));
+        }
+        return true;
+    };
+    auto bracket_only_ok = [](const std::string &expr) {
+        if (expr.empty() || expr[0] != '[') return false;
+        size_t j = 0;
+        bool any = false;
+        while (j < expr.size() && expr[j] == '[') {
+            size_t depth = 0, k = j;
+            bool in_quote = false;
+            for (; k < expr.size(); ++k) {
+                const char c = expr[k];
+                if (in_quote) { if (c == '"') in_quote = false; continue; }
+                if (c == '"') { in_quote = true; continue; }
+                if (c == '[') ++depth;
+                else if (c == ']') { --depth; if (depth == 0) { ++k; break; } }
+            }
+            if (depth != 0) return false;
+            any = true;
+            j = k;
+            while (j < expr.size() && (expr[j] == ' ' || expr[j] == '\t')) ++j;
+        }
+        if (!any) return false;
+        const std::string rest = expr.substr(j);
+        const size_t a = rest.find_first_not_of(" \t");
+        return a == std::string::npos || rest.compare(a, 2, "//") == 0;
+    };
+
     size_t pos = 0;
     bool in_lua = false;
     bool in_block_comment = false;
@@ -867,8 +969,30 @@ bool ParseIetScript(const std::string &text, AsbScript *out) {
             if (trimmed.find("*/") == std::string::npos) in_block_comment = true;
             continue;
         }
+        // Multi-line bracket tags: system/msg.iet lays `[font ...]` out over
+        // multiple physical lines with aligned `key = "value"` attributes.
+        // Join lines until the first bracket group closes, skipping comments.
+        if (collecting_bracket) {
+            if (trimmed.empty() || trimmed.rfind("//", 0) == 0) continue;
+            pending_bracket += " ";
+            pending_bracket += trimmed;
+            if (!first_bracket_closed(pending_bracket)) continue;
+            std::string expr = std::move(pending_bracket);
+            pending_bracket.clear();
+            collecting_bracket = false;
+            parse_bracket_expr(expr);
+            continue;
+        }
         // comment / blank
-        if (trimmed.empty() || trimmed.rfind("//", 0) == 0) continue;
+        if (trimmed.empty()) {
+            if (!auto_blank.empty()) {
+                AsbLine b;
+                b.command = auto_blank;
+                emit(std::move(b));
+            }
+            continue;
+        }
+        if (trimmed.rfind("//", 0) == 0) continue;
         if (trimmed.size() > 1 && trimmed[0] == '*') {
             AsbLine l;
             l.is_label = true;
@@ -883,45 +1007,59 @@ bool ParseIetScript(const std::string &text, AsbScript *out) {
             // scripts put a whole one-line branch on a single line
             // ([if estimate=…][var …][/if]), and tolerate a trailing `//`
             // comment after the last group (system/system.iet adv_save ends
-            // branches with `[ui_return]	// uiに戻る` — treating that as
+            // branches with `[ui_return]\t// uiに戻る` — treating that as
             // scenario text silently drops the tag).
-            size_t j = 0;
-            std::vector<std::string> groups;
-            bool balanced = true;
-            while (j < trimmed.size() && trimmed[j] == '[') {
-                size_t depth = 0, k = j;
-                bool in_quote = false;
-                for (; k < trimmed.size(); ++k) {
-                    const char c = trimmed[k];
-                    if (in_quote) { if (c == '"') in_quote = false; continue; }
-                    if (c == '"') { in_quote = true; continue; }
-                    if (c == '[') ++depth;
-                    else if (c == ']') { --depth; if (depth == 0) { ++k; break; } }
-                }
-                if (depth != 0) { balanced = false; break; }
-                groups.push_back(trimmed.substr(j + 1, k - j - 2));
-                j = k;
-                while (j < trimmed.size() && (trimmed[j] == ' ' || trimmed[j] == '\t')) ++j;
-            }
-            std::string rest = trimmed.substr(j);
-            const size_t a = rest.find_first_not_of(" \t");
-            rest = (a == std::string::npos) ? std::string() : rest.substr(a);
-            if (balanced && !groups.empty() &&
-                (rest.empty() || rest.rfind("//", 0) == 0)) {
-                for (const auto &g : groups) {
-                    AsbLine l;
-                    ParseIetBracket(g, &l);
-                    emit(std::move(l));
-                }
+            if (!first_bracket_closed(trimmed) &&
+                trimmed.find(']') == std::string::npos) {
+                collecting_bracket = true;
+                pending_bracket = trimmed;
                 continue;
             }
+            if (parse_bracket_expr(trimmed)) continue;
         }
-        // scenario text line (message layer, M3 next batch)
+        // PreprocessScript appends [行末] (and &scpsupport tags) after raw
+        // scenario text, producing a mixed `text[tag]` line. Split a trailing
+        // tag-only suffix so the text is printed and the tags run; a line that
+        // merely starts with a bracket followed by prose keeps its old
+        // scenario-text classification.
+        bool split_trailing = false;
+        if (trimmed.front() != '[') {
+            for (size_t p = trimmed.find('['); p != std::string::npos;
+                 p = trimmed.find('[', p + 1)) {
+                if (!bracket_only_ok(trimmed.substr(p))) continue;
+                std::string prefix = trimmed.substr(0, p);
+                while (!prefix.empty() &&
+                       (prefix.back() == ' ' || prefix.back() == '\t'))
+                    prefix.pop_back();
+                if (!prefix.empty()) {
+                    AsbLine text_line;
+                    text_line.command = "\x01TEXT";
+                    text_line.attrs.emplace_back("text", prefix);
+                    emit(std::move(text_line));
+                }
+                parse_bracket_expr(trimmed.substr(p));
+                split_trailing = true;
+                break;
+            }
+        }
+        if (split_trailing) continue;
+        // scenario text line (message layer): raw lines are `print` tags;
+        // auto-inserted lineend/blankline tags preserve the framework's
+        // per-line [rt] and page/click-wait boundaries.
         AsbLine l;
         l.command = "\x01TEXT";
         l.attrs.emplace_back("text", line);
         emit(std::move(l));
+        if (!auto_lineend.empty()) {
+            AsbLine le;
+            le.command = auto_lineend;
+            emit(std::move(le));
+        }
     }
+    // An unterminated bracket block (truncated script) still flushes as a
+    // tag rather than silently vanishing.
+    if (collecting_bracket && !pending_bracket.empty())
+        parse_bracket_expr(pending_bracket);
     // Unclosed conditional groups jump to the end of the script.
     while (!ifs.empty()) {
         IfCtx &ctx = ifs.back();

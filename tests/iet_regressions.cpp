@@ -126,6 +126,18 @@ const char *kCommentScript =
     "[ietAfterLua]\n"
     "[stop]\n";
 
+const char *kTextScript =
+    "[lua]\n"
+    "text_seen = ''\n"
+    "e:setTagFilter(function(e, tag, p)\n"
+    "  if tag == 'print' then text_seen = text_seen .. 'print:' .. tostring(p.data) .. '|' end\n"
+    "  if tag == '行末' then text_seen = text_seen .. 'lineend|' end\n"
+    "  return 1\n"
+    "end)\n"
+    "[/lua]\n"
+    "正文[行末]\n"
+    "[stop]\n";
+
 const char *kPositionalScript =
     "[lua]\n"
     "e:tag{'var', name='t.filtered', data='resolved-value'}\n"
@@ -164,6 +176,7 @@ int main() {
             {"linear.iet", kLinearScript},
             {"comments.iet", kCommentScript},
             {"positional.iet", kPositionalScript},
+            {"text.iet", kTextScript},
         });
         std::ofstream out(pack_path, std::ios::binary | std::ios::trunc);
         out.write(reinterpret_cast<const char *>(bytes.data()), (std::streamsize)bytes.size());
@@ -220,6 +233,38 @@ int main() {
         for (const auto &kv : script.labels)
             if (kv.first == "top") found_label = true;
         Check(found_label, "label index built");
+    }
+
+    // Multi-line bracket tags and spaced `key = "value"` attributes: real
+    // msg.iet resources lay [font ...] out across physical lines.
+    {
+        artc::AsbScript typed;
+        Check(artc::ParseIetScript(
+                  "[font\n  face = \"font.ttf\"\n  left   = \"230\"\n  size=26\n]\n",
+                  &typed) && typed.lines.size() == 1 &&
+                  typed.lines[0].command == "font" &&
+                  typed.lines[0].attrs.size() == 3,
+              "multi-line bracket tag with spaced attributes");
+        std::string face, left, size;
+        if (typed.lines.size() == 1)
+            for (const auto &kv : typed.lines[0].attrs) {
+                if (kv.first == "face") face = kv.second;
+                if (kv.first == "left") left = kv.second;
+                if (kv.first == "size") size = kv.second;
+            }
+        Check(face == "font.ttf" && left == "230" && size == "26",
+              "multi-line tag attributes decoded");
+    }
+    // Trailing inline tags appended by &autoinsert ([行末]) split from the text.
+    {
+        artc::AsbScript split;
+        Check(artc::ParseIetScript("正文[行末]\n", &split) &&
+                  split.lines.size() == 2 &&
+                  split.lines[0].command == "\x01TEXT" &&
+                  split.lines[0].attrs.size() == 1 &&
+                  split.lines[0].attrs[0].second == "正文" &&
+                  split.lines[1].command == "行末",
+              "trailing inline lineend tag splits from scenario text");
     }
 
     // ---- 2) linear path (IetRunner) ----------------------------------------
@@ -337,6 +382,24 @@ int main() {
                   std::vector<std::string>{"ietParamsVerified", "ietPositional"},
               linear ? "linear path preserves positional parameters" :
                        "asb path preserves positional parameters");
+    }
+
+    // ---- 7) raw scenario text dispatches as print with trailing tags --------
+    {
+        Trace trace;
+        artc::SetLogSink([&trace](int, const std::string &m) { trace.lines.push_back(m); });
+        artc::LuaEngine lua;
+        Check(lua.Init(&packs, ini, "android", 1280, 720), "lua init (scenario text)");
+        artc::AsbRunner runner;
+        runner.SetPackSource(&packs);
+        runner.SetLuaEngine(&lua);
+        Check(runner.Jump("text.iet", ""), "load scenario text fixture");
+        for (int i = 0; i < 50 && runner.Loaded() && !runner.Halted(); ++i)
+            runner.ExecuteLine(lua);
+        artc::SetLogSink(nullptr);
+        Check(lua.DoString("assert(text_seen == 'print:正文|lineend|')",
+                           "scenario text dispatch"),
+              "raw text line becomes print data without the lineend tag");
     }
 
     fs::remove_all(dir);

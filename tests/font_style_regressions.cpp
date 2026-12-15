@@ -156,6 +156,19 @@ int main() {
         Size(c,"body",30,"nested font selection restores the body's explicit size");
         Size(c,"icon_name",12,"hidden font slot retains its own size without becoming the main font");
         Check(script.DoString(R"(
+            e:tag{'chgmsg',id='window'}
+            e:tag{'font',size=26,width=675,left=230,top=631}
+            e:tag{'font',size=40}
+            e:tag{'print',data='A'}
+            e:tag{'/chgmsg'}
+        )", "partial font update"), "execute partial font update on a registered layer");
+        Size(c,"window",40,"partial font tag updates size on the layer's own style");
+        const auto* window = Find(c,"window");
+        Check(window && std::abs(window->content_x-230)<0.01f &&
+                  std::abs(window->content_y-631)<0.01f &&
+                  std::abs(window->text_wrap_width-675)<0.01f,
+              "partial font tag keeps the layer's position and wrap width");
+        Check(script.DoString(R"(
             e:tag{'fontdefault',face='font.ttf',size=18,width=200}
             e:tag{'chgmsg',id='new_name'}; e:tag{'print',data='A'}
             e:tag{'/chgmsg'}

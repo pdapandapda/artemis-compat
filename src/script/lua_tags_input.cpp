@@ -32,7 +32,12 @@ bool LuaEngine::TagAutoMode(const std::string &tag, TagAttrs &m) {
 }
 
 bool LuaEngine::TagExecAutoMode(const std::string &tag, TagAttrs &m) {
-    if (m["command"] != "automode") return false;
+    const std::string &command = m["command"];
+    if (command == "fullscreen" || command == "minimize") {
+        if (window_handler_) window_handler_(command);
+        return true;
+    }
+    if (command != "automode") return false;
     SetAutoMode(m.count("mode") ? m["mode"] != "0" : !auto_enabled_);
     return true;
 }

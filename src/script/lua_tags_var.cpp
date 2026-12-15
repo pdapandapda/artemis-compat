@@ -100,7 +100,9 @@ bool LuaEngine::TagVarRaw(lua_State *L) {
             vars_[name] = UrlEncode(rfield("source"));
         } else if (S == "url_decode") {
             vars_[name] = UrlDecode(rfield("source"));
-        } else if (S == "fullscreen" || S == "minimize") {
+        } else if (S == "fullscreen") {
+            vars_[name] = window_fullscreen_ ? "1" : "0";
+        } else if (S == "minimize") {
             vars_[name] = "0";
         } else if (S == "screen_width") {
             vars_[name] = sysvals_.count("screen_width")

@@ -245,6 +245,11 @@ bool ShowHostDialog(DialogRequest &req) {
     return req.accepted;
 }
 
+GLFWwindow *g_window = nullptr;
+int g_windowed_x = 0, g_windowed_y = 0;
+int g_windowed_w = 1280, g_windowed_h = 720;
+bool g_have_windowed_rect = false;
+
 struct Engine {
     struct RawInput {
         bool is_key = false;
@@ -310,9 +315,59 @@ struct Engine {
         ctx->lua().SetDialogHandler([](artc::DialogRequest &req) -> bool {
             return ShowHostDialog(req);
         });
+        ctx->lua().SetWindowHandler([this](const std::string &command) {
+            ApplyWindowCommand(command);
+        });
         if (!ctx->BootFramework()) return false;
         booted = true;
         return true;
+    }
+
+    void ApplyWindowCommand(const std::string &command) {
+        if (!g_window) return;
+        if (command == "minimize") {
+            glfwIconifyWindow(g_window);
+            Log(kLogInfo, "linux host: minimize requested");
+            return;
+        }
+        if (command != "fullscreen") return;
+        const bool fullscreen = glfwGetWindowMonitor(g_window) != nullptr;
+        if (!fullscreen) {
+            int x = 0, y = 0, w = stage_w, h = stage_h;
+#if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
+            const bool wayland = glfwGetPlatform() == GLFW_PLATFORM_WAYLAND;
+#else
+            const bool wayland = std::getenv("WAYLAND_DISPLAY") != nullptr &&
+                                 std::getenv("DISPLAY") == nullptr;
+#endif
+            // Wayland has no global window coordinates; restoring to (0,0)
+            // lets the compositor place the windowed frame.
+            if (!wayland) glfwGetWindowPos(g_window, &x, &y);
+            glfwGetWindowSize(g_window, &w, &h);
+            GLFWmonitor *monitor = glfwGetPrimaryMonitor();
+            const GLFWvidmode *mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+            if (!monitor || !mode) {
+                Log(kLogWarn, "linux host: fullscreen unavailable (no primary monitor)");
+                return;
+            }
+            g_windowed_x = x; g_windowed_y = y;
+            g_windowed_w = w > 0 ? w : stage_w;
+            g_windowed_h = h > 0 ? h : stage_h;
+            g_have_windowed_rect = true;
+            glfwSetWindowMonitor(g_window, monitor, 0, 0, mode->width, mode->height,
+                                 mode->refreshRate);
+            Log(kLogInfo, "linux host: fullscreen on (" + std::to_string(mode->width) +
+                              "x" + std::to_string(mode->height) + ")");
+        } else {
+            const int x = g_have_windowed_rect ? g_windowed_x : 0;
+            const int y = g_have_windowed_rect ? g_windowed_y : 0;
+            const int w = g_have_windowed_rect ? g_windowed_w : stage_w;
+            const int h = g_have_windowed_rect ? g_windowed_h : stage_h;
+            glfwSetWindowMonitor(g_window, nullptr, x, y, w, h, 0);
+            Log(kLogInfo, "linux host: fullscreen off");
+        }
+        if (ctx && ctx->Started())
+            ctx->lua().SetFullscreen(glfwGetWindowMonitor(g_window) != nullptr);
     }
 
     void Enqueue(const RawInput &ev) {
@@ -468,6 +523,7 @@ struct Engine {
         }
         DrainInput();
         if (ctx && ctx->Started()) {
+            ctx->lua().SetFullscreen(g_window && glfwGetWindowMonitor(g_window) != nullptr);
             ++g_frame_index;
             // Dev-only scripted taps (--tap x,y@frame): stage pixels, one-shot.
             for (auto it = g_scripted_taps.begin(); it != g_scripted_taps.end();) {
@@ -743,6 +799,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    g_window = window;
     const long long max_frames = g_exit_at_frame;
     auto deadline = std::chrono::steady_clock::now();
     constexpr auto kFrameInterval = std::chrono::microseconds(16667);
@@ -768,6 +825,7 @@ int main(int argc, char **argv) {
         else if (now - deadline > std::chrono::milliseconds(500)) deadline = now;
     }
 
+    if (g_window) g_window = nullptr;
     glfwMakeContextCurrent(window);
     engine->FinishAcceptance("linux host");
     const int exit_code = engine->exit_code;

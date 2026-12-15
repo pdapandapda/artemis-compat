@@ -260,6 +260,15 @@ public:
     void SetDialogHandler(std::function<bool(DialogRequest &)> cb) {
         dialog_handler_ = std::move(cb);
     }
+    // Host window commands from the framework's [exec command="fullscreen"]
+    // / [exec command="minimize"] tags. Desktop hosts install a handler that
+    // applies the change and keeps SetFullscreen in sync; hosts without one
+    // leave the tags as no-ops.
+    void SetWindowHandler(std::function<void(const std::string &command)> cb) {
+        window_handler_ = std::move(cb);
+    }
+    void SetFullscreen(bool fullscreen) { window_fullscreen_ = fullscreen; }
+    bool IsFullscreen() const { return window_fullscreen_; }
     // E-mote proxies resolve their layer through the live registry so a
     // stale handle (after lydel or a same-id replace) fails soft instead
     // of dangling.
@@ -540,6 +549,8 @@ private:
     bool saving_ = false;
     std::string save_dir_;   // game directory for system.dat / saves
     std::function<bool(DialogRequest &)> dialog_handler_;
+    std::function<void(const std::string &)> window_handler_;
+    bool window_fullscreen_ = false;
     SnapshotImage save_image_;
     InputState input_;
     bool pending_click_ = false;

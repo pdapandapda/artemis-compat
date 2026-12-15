@@ -624,6 +624,24 @@ int main(int argc, char** argv) {
     Check(lua.DoString("local r=e:random(); assert(type(r)=='number' and "
                        "r==math.floor(r) and r>=0 and r<=32767)",
                        "random range"), "e:random returns a 0..32767 integer");
+    {
+        std::vector<std::string> commands;
+        lua.SetWindowHandler([&](const std::string &command) {
+            commands.push_back(command);
+            if (command == "fullscreen") lua.SetFullscreen(!lua.IsFullscreen());
+        });
+        Check(lua.DoString(R"(
+            e:tag{'var',name='t.fs',system='fullscreen'}; assert(e:var('t.fs')=='0')
+            e:tag{'exec',command='fullscreen'}
+            e:tag{'var',name='t.fs',system='fullscreen'}; assert(e:var('t.fs')=='1')
+            e:tag{'exec',command='fullscreen'}
+            e:tag{'var',name='t.fs',system='fullscreen'}; assert(e:var('t.fs')=='0')
+            e:tag{'exec',command='minimize'}
+            e:tag{'var',name='t.mn',system='minimize'}; assert(e:var('t.mn')=='0')
+        )", "window commands"), "fullscreen exec toggles state and system query reflects it");
+        Check(commands == std::vector<std::string>{"fullscreen", "fullscreen", "minimize"},
+              "window handler receives fullscreen and minimize commands");
+    }
     artc::Compositor compositor;
     compositor.SetProps("500.1", {{"w", "100"}, {"h", "100"}});
     const_cast<artc::Layer&>(compositor.Layers().front()).texture = 1;
