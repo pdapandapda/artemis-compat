@@ -180,6 +180,13 @@ public:
     // GL draw (called from the render loop on the engine thread). Draws all
     // visible layers, then invokes the present callback ([flip] semantics).
     void Draw();
+    // Mid-script [flip]: compose the current layer state for immediate reads
+    // (e.g. takess), without replacing the previous host-frame image that a
+    // following [trans] must fade from. A [flip] emitted between layer edits
+    // and [trans] (the framework's button hover does this during menu_init)
+    // would otherwise leave a half-built state in the retained scene and make
+    // the transition flash it for a frame.
+    void DrawTransient();
 
     // One-shot per-layer effective-rect tracing (id, x, y, w, h, z). Shared by
     // the Android draw path and the host `artc drive` frame loop so both can
@@ -406,6 +413,7 @@ private:
     bool ContainsPoint(const Layer& layer, float x, float y) const;
     uint32_t CreateTexture(const uint8_t *pixels, int w, int h);
     void DrawTransitionOverlay();
+    void DrawImpl(bool keep_transition_source);
     void CaptureFrame();
     static bool ApplyParam(Layer &l, const std::string &param, float value);
     static bool ReadParam(const Layer &l, const std::string &param, float *value);
@@ -470,6 +478,10 @@ private:
     uint32_t last_frame_tex_ = 0;   // copy of the last composited frame
     uint32_t scene_fbo_ = 0, scene_tex_ = 0; // retained scene, independent of swap buffers
     bool trans_have_frame_ = false;
+    // DrawTransient() saved the pre-flip host frame into last_frame_tex_; the
+    // next BeginTransition consumes it instead of recapturing the transient
+    // scene_fbo_ image.
+    bool transition_source_pending_ = false;
     std::vector<Layer> layers_;   // draw order = vector order
     PackManager *packs_ = nullptr;
     std::function<void()> present_cb_;

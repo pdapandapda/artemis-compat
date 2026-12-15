@@ -204,6 +204,47 @@ int main() {
           "transition must blend retained red and new blue, never discarded green");
     c.Update(1000); c.Draw();
     p=Pixel(); Check(p[0]==0 && p[2]==255, "completed transition shows new scene");
+    // A mid-script [flip] (e.g. the framework's button hover during menu_init)
+    // must update the retained scene for an immediate takess WITHOUT replacing
+    // the previous host frame that the following [trans] fades from. Otherwise
+    // the half-built menu becomes the transition's "old frame": it shows for a
+    // frame, fades out, then fades back in once menu_open's delayed alpha tween
+    // catches up (the right-click menu flash).
+    {
+        artc::Compositor fx; fx.Init(32,32);
+        glBindFramebuffer(GL_FRAMEBUFFER,ARTC_DEFAULT_FBO); glViewport(0,0,32,32);
+        GLuint redTex=0, blueTex=0;
+        glGenTextures(1,&redTex); glBindTexture(GL_TEXTURE_2D,redTex);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,red);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+        glGenTextures(1,&blueTex); glBindTexture(GL_TEXTURE_2D,blueTex);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,blue);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+        fx.SetProps("1", {{"w","32"},{"h","32"}});
+        for (auto &l : const_cast<std::vector<artc::Layer>&>(fx.Layers()))
+            if (l.id == "1") { l.texture=redTex; l.tex_w=l.tex_h=1; }
+        fx.Draw();
+        Check(Pixel()[0]==255 && Pixel()[2]==0, "stable host frame is red");
+        fx.SetProps("2", {{"w","32"},{"h","32"}});
+        for (auto &l : const_cast<std::vector<artc::Layer>&>(fx.Layers()))
+            if (l.id == "2") { l.texture=blueTex; l.tex_w=l.tex_h=1; }
+        fx.DrawTransient();
+        auto fp=Pixel();
+        Check(fp[2]==255 && fp[0]==0, "mid-script flip updates retained scene for takess");
+        fx.SetProps("2", {{"visible","0"}});
+        Check(fx.BeginTransition(2000,1000,{},0,0,0),
+              "transition after mid-script flip starts");
+        fx.Update(2500); fx.Draw();
+        fp=Pixel();
+        Check(fp[0]>=245 && fp[2]<=5,
+              "transition fades from the prior host frame, not the transient flip frame");
+        fx.Update(3000); fx.Draw();
+        Check(Pixel()[0]==255, "transition settles on the new scene");
+        glDeleteTextures(1,&blueTex);
+        glDeleteTextures(1,&redTex);
+    }
     c.SetProps("1",{{"alpha","1"}});
     c.Draw(); p=Pixel();
     Check(p[2]<=2 && p[3]==255, "alpha=1 means 1/255 opacity, with an opaque composed frame");

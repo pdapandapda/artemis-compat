@@ -1271,7 +1271,8 @@ bool Compositor::BeginTransition(double now_ms, int time_ms, const std::vector<u
                                  int rule_w, int rule_h, int vague) {
     // Window back buffers are undefined after eglSwapBuffers. The retained
     // scene remains valid on Android, OHOS and pbuffer hosts alike.
-    CaptureFrame();
+    if (!transition_source_pending_) CaptureFrame();
+    transition_source_pending_ = false;
     if (!gl_ready_ || time_ms <= 0 || !trans_have_frame_) return false;
     if (trans_rule_tex_) { glDeleteTextures(1, &trans_rule_tex_); trans_rule_tex_ = 0; }
     if (!rule.empty() && rule_w > 0 && rule_h > 0 &&
@@ -1977,6 +1978,7 @@ void Compositor::ReleaseGl() {
     if (tprog_.program) { glDeleteProgram(tprog_.program); tprog_.program = 0; }
     trans_active_ = false;
     trans_have_frame_ = false;
+    transition_source_pending_ = false;
     gl_ready_ = false;
 }
 
@@ -2005,8 +2007,18 @@ bool Compositor::Snapshot(SnapshotImage& output) const {
     output=std::move(image);return true;
 }
 
-void Compositor::Draw() {
+void Compositor::Draw() { DrawImpl(true); }
+void Compositor::DrawTransient() { DrawImpl(false); }
+void Compositor::DrawImpl(bool keep_transition_source) {
     if (!gl_ready_) return;
+    if (keep_transition_source) {
+        transition_source_pending_ = false;
+    } else if (!transition_source_pending_ && !trans_active_) {
+        // Preserve the last host-frame composition before a mid-script flip
+        // overwrites scene_fbo_ with the in-progress layer edits.
+        CaptureFrame();
+        transition_source_pending_ = trans_have_frame_;
+    }
 
     GLint target = 0, viewport[4];
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &target);
@@ -2659,13 +2671,15 @@ void Compositor::SetLayerEmoteTree(const std::string &id, bool on) {
 void Compositor::CaptureFrame() {}
 bool Compositor::Snapshot(SnapshotImage&) const {return false;}
 void Compositor::DrawTransitionOverlay() {}
+void Compositor::Draw() {}
+void Compositor::DrawTransient() {}
+void Compositor::DrawImpl(bool) {}
 bool Compositor::BeginTransition(double now_ms, int time_ms, const std::vector<uint8_t> &,
                                  int, int, int) {
     if (time_ms <= 0) return false;
     trans_start_ms_ = now_ms; trans_time_ms_ = time_ms; trans_active_ = true; ++revision_;
     return true;
 }
-void Compositor::Draw() {}
 void Compositor::Init(int stage_w, int stage_h) {
     stage_w_ = stage_w;
     stage_h_ = stage_h;

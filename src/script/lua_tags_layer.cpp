@@ -148,7 +148,9 @@ bool LuaEngine::TagLyDel(const std::string &tag, TagAttrs &m) {
 
 bool LuaEngine::TagFlip(const std::string &tag, TagAttrs &m) {
     if (!compositor_) return false;
-    compositor_->Draw();
+    // Mid-script redraw: updates the retained scene for an immediate takess,
+    // but must not replace the prior host frame a later [trans] fades from.
+    compositor_->DrawTransient();
     return true;
 }
 
