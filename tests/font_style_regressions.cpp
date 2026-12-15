@@ -183,6 +183,20 @@ int main() {
     }
     {
         artc::Compositor c; c.Init(256,192); c.SetPackManager(&packs);
+        Check(c.LoadFont("image/font/FOT-Missing.face"),
+              "missing proprietary face falls back to a bundled TTF/OTF");
+        artc::LuaEngine script;
+        Check(script.Init(&packs,artc::Ini{},"android",256,192,&c),
+              "initialize fallback font script");
+        Check(script.DoString(R"(
+            e:tag{'fontdefault',face='image/font/FOT-Missing.face',size=20,width=200}
+            e:tag{'chgmsg',id='fallback'}; e:tag{'print',data='A'}; e:tag{'/chgmsg'}
+        )", "missing face fallback"), "execute fallback font text");
+        Size(c,"fallback",20,"fallback face renders with the bundled font metrics");
+        c.Shutdown();
+    }
+    {
+        artc::Compositor c; c.Init(256,192); c.SetPackManager(&packs);
         Check(c.LoadFont(name), "load partial-default synthetic font");
         artc::LuaEngine script;
         Check(script.Init(&packs,artc::Ini{},"android",256,192,&c), "initialize partial defaults script");

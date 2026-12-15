@@ -279,6 +279,24 @@ int main() {
         Check(face == "font.ttf" && left == "230" && size == "26",
               "multi-line tag attributes decoded");
     }
+    // Real system/ui.iet contains the legacy typo `name="t.menu data="0"`
+    // (missing closing quote after t.menu). It must still parse as the var tag
+    // with t.menu=0 rather than becoming a raw scenario TEXT line.
+    {
+        artc::AsbScript malformed;
+        Check(artc::ParseIetScript("[var name=\"t.menu data=\"0\"]\n", &malformed) &&
+                  malformed.lines.size() == 1 &&
+                  malformed.lines[0].command == "var",
+              "malformed quoted attributes stay a bracket tag");
+        std::string name, data;
+        if (malformed.lines.size() == 1)
+            for (const auto &kv : malformed.lines[0].attrs) {
+                if (kv.first == "name") name = kv.second;
+                if (kv.first == "data") data = kv.second;
+            }
+        Check(name == "t.menu" && data == "0",
+              "malformed quoted attributes recover name and data");
+    }
     // Trailing inline tags appended by &autoinsert ([行末]) split from the text.
     {
         artc::AsbScript split;

@@ -883,7 +883,13 @@ bool ParseIetScript(const std::string &text, AsbScript *out) {
         bool quoted = false;
         for (size_t k = 0; k < s.size(); ++k) {
             const char c = s[k];
-            if (quoted) { if (c == '"') quoted = false; continue; }
+            if (quoted) {
+                if (c == '"') quoted = false;
+                else if (c == ']' && k + 1 == s.size()) {
+                    --depth; if (depth == 0) return true;
+                }
+                continue;
+            }
             if (c == '"') { quoted = true; continue; }
             if (c == '[') ++depth;
             else if (c == ']') { --depth; if (depth == 0) return true; }
@@ -899,7 +905,13 @@ bool ParseIetScript(const std::string &text, AsbScript *out) {
             bool in_quote = false;
             for (; k < expr.size(); ++k) {
                 const char c = expr[k];
-                if (in_quote) { if (c == '"') in_quote = false; continue; }
+                if (in_quote) {
+                    if (c == '"') in_quote = false;
+                    else if (c == ']' && k + 1 == expr.size()) {
+                        --depth; if (depth == 0) { ++k; break; }
+                    }
+                    continue;
+                }
                 if (c == '"') { in_quote = true; continue; }
                 if (c == '[') ++depth;
                 else if (c == ']') { --depth; if (depth == 0) { ++k; break; } }
@@ -947,7 +959,13 @@ bool ParseIetScript(const std::string &text, AsbScript *out) {
             bool in_quote = false;
             for (; k < expr.size(); ++k) {
                 const char c = expr[k];
-                if (in_quote) { if (c == '"') in_quote = false; continue; }
+                if (in_quote) {
+                    if (c == '"') in_quote = false;
+                    else if (c == ']' && k + 1 == expr.size()) {
+                        --depth; if (depth == 0) { ++k; break; }
+                    }
+                    continue;
+                }
                 if (c == '"') { in_quote = true; continue; }
                 if (c == '[') ++depth;
                 else if (c == ']') { --depth; if (depth == 0) { ++k; break; } }

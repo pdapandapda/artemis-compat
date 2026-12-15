@@ -1436,25 +1436,40 @@ bool Compositor::LoadFont(const std::string &file) {
     if (!gl_ready_ || !packs_) return false;
     if (font_ready_ && file == font_path_) return true;
     std::vector<uint8_t> data;
-    if (!packs_->Read(file, data)) {
+    std::string actual = file;
+    bool found = packs_->Read(file, data);
+    if (!found) {
+        // Some titles name a proprietary rasterised face (e.g. an .rft-only
+        // FOT-* name) that has no standalone TTF/OTF entry. Fall back to the
+        // first TTF/OTF bundled in the pack chain instead of leaving text
+        // unrendered; the requested face is still tried first on later calls.
+        const std::string bundled = packs_->FindFont();
+        if (!bundled.empty() && bundled != file && packs_->Read(bundled, data)) {
+            found = true;
+            actual = bundled;
+            Log(kLogInfo, "font fallback: " + file + " -> " + bundled);
+        }
+    }
+    if (!found) {
         Log(kLogWarn, "font not found in packs: " + file);
         return false;
     }
+    if (font_ready_ && actual == font_path_) return true;
     auto *info = new stbtt_fontinfo;
     const int offset = stbtt_GetFontOffsetForIndex(data.data(), 0);
     if (offset < 0 || !stbtt_InitFont(info, data.data(), offset)) {
-        Log(kLogError, "font init failed: " + file);
+        Log(kLogError, "font init failed: " + actual);
         delete info;
         return false;
     }
     delete static_cast<stbtt_fontinfo *>(font_info_);
     font_data_ = std::move(data);
-    font_path_ = file;
+    font_path_ = actual;
     font_info_ = info;
     font_ready_ = true;
     // Glyph indices belong to the previous face — cached cells are stale.
     DropGlyphGl();
-    Log(kLogInfo, "font loaded: " + file + " (" + std::to_string(font_data_.size()) + " B)");
+    Log(kLogInfo, "font loaded: " + actual + " (" + std::to_string(font_data_.size()) + " B)");
     return true;
 }
 

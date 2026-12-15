@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <string>
+#include <sys/stat.h>
 
 namespace artc {
 
@@ -126,6 +127,51 @@ bool LuaEngine::TagVarRaw(lua_State *L) {
                 exists = !path.empty() && std::filesystem::is_regular_file(path, error);
             }
             vars_[name] = exists ? "1" : "0";
+        } else if (S == "file_update_time") {
+            // Save-slot metadata helper: format the local modification time
+            // of a saved file (relative to the save directory or already
+            // anchored under it). Missing files yield noexist (or "").
+            const std::string file = rfield("file");
+            const auto path = SavePath(save_dir_, file);
+            struct stat st {};
+            const bool exists = !path.empty() && stat(path.c_str(), &st) == 0 &&
+                                S_ISREG(st.st_mode);
+            std::tm date {};
+#if defined(_WIN32)
+            const bool valid = exists && localtime_s(&date, &st.st_mtime) == 0;
+#else
+            const bool valid = exists && localtime_r(&st.st_mtime, &date) != nullptr;
+#endif
+            if (valid) {
+                std::string fmt = rfield("format");
+                if (fmt.empty()) fmt = "yyyy/MM/dd hh:mm:ss";
+                auto two = [](int v) {
+                    return (v < 10 ? "0" : "") + std::to_string(v);
+                };
+                std::string out;
+                for (size_t i = 0; i < fmt.size();) {
+                    if (fmt.compare(i, 4, "yyyy") == 0) {
+                        out += std::to_string(date.tm_year + 1900); i += 4;
+                    } else if (fmt.compare(i, 2, "yy") == 0) {
+                        out += two((date.tm_year + 1900) % 100); i += 2;
+                    } else if (fmt.compare(i, 2, "MM") == 0) {
+                        out += two(date.tm_mon + 1); i += 2;
+                    } else if (fmt.compare(i, 2, "dd") == 0) {
+                        out += two(date.tm_mday); i += 2;
+                    } else if (fmt.compare(i, 2, "hh") == 0) {
+                        out += two(date.tm_hour); i += 2;
+                    } else if (fmt.compare(i, 2, "mm") == 0) {
+                        out += two(date.tm_min); i += 2;
+                    } else if (fmt.compare(i, 2, "ss") == 0) {
+                        out += two(date.tm_sec); i += 2;
+                    } else {
+                        out += fmt[i++];
+                    }
+                }
+                vars_[name] = out;
+            } else {
+                vars_[name] = rfield("noexist");
+            }
         } else if (S == "date") {
             // Save metadata reads six dotted calendar fields, not a Unix
             // timestamp or the literal string "date". Use local wall time

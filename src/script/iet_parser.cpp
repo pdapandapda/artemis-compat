@@ -50,6 +50,36 @@ void ParseIetInstruction(const std::string &body, std::string &tag,
             ++i;
             std::string val;
             read_token(val, false);
+            // Legacy typo tolerance: real scripts contain
+            // `name="t.menu data="0"` (a missing quote after t.menu). The
+            // quoted read above swallowed `t.menu data=` up to the quote
+            // before 0, leaving `0"`. Recover the intended `key="value"
+            // key2="value2"` split so malformed lines still execute their
+            // tag instead of turning into scenario text.
+            if (!val.empty() && val.back() == '=' && i < body.size() &&
+                !std::isspace(static_cast<unsigned char>(body[i]))) {
+                const size_t sp = val.find_last_of(" \t");
+                if (sp != std::string::npos && sp + 2 <= val.size()) {
+                    const std::string subkey = val.substr(sp + 1, val.size() - sp - 2);
+                    bool key_ok = !subkey.empty();
+                    for (char c : subkey)
+                        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-')
+                            key_ok = false;
+                    if (key_ok) {
+                        const std::string head = val.substr(0, sp);
+                        std::string second;
+                        while (i < body.size() &&
+                               !std::isspace(static_cast<unsigned char>(body[i])) &&
+                               body[i] != '"') {
+                            second += body[i++];
+                        }
+                        if (i < body.size() && body[i] == '"') ++i;
+                        attrs.emplace_back(key, head);
+                        attrs.emplace_back(subkey, second);
+                        continue;
+                    }
+                }
+            }
             attrs.emplace_back(key, val);
         } else {
             i = after_key;

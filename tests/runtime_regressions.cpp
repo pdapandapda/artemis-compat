@@ -12,6 +12,8 @@
 #include "render/emote_player.h"
 #include "log/logger.h"
 #include <chrono>
+#include <ctime>
+#include <sys/stat.h>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -267,6 +269,35 @@ int main(int argc, char** argv) {
         e:tag{'var',name='t.missing_exists',system='file_exist',file='missing.dat',save='1'}
         assert(e:var('t.quick_exists')=='1' and e:var('t.missing_exists')=='0')
     )","checkpoint slots"),"save honors distinct slot filenames and onSave preparation");
+    {
+        struct stat st {};
+        Check(stat((slot_dir/"one.dat").string().c_str(), &st) == 0,
+              "stat saved slot for file_update_time");
+        std::tm date {};
+#if defined(_WIN32)
+        const bool valid = localtime_s(&date, &st.st_mtime) == 0;
+#else
+        const bool valid = localtime_r(&st.st_mtime, &date) != nullptr;
+#endif
+        Check(valid, "convert slot mtime to local time");
+        char formatted[64]{};
+        std::strftime(formatted, sizeof(formatted), "%Y-%m-%d %H:%M", &date);
+        const std::string expected(formatted);
+        Check(slot_engine.DoString(
+                  "e:tag{'var',name='t.mtime',system='file_update_time',file='one.dat',"
+                  "format='yyyy-MM-dd hh:mm',noexist='NO DATA.'}; "
+                  "assert(e:var('t.mtime')=='" + expected + "', e:var('t.mtime')); "
+                  "e:tag{'var',name='t.mtime2',system='file_update_time',"
+                  "file=(e:var('s.savepath')..'/one.dat'),format='yyyy/MM/dd hh:mm'}; "
+                  "assert(e:var('t.mtime2')=='" +
+                  expected.substr(0,4) + "/" + expected.substr(5,2) + "/" +
+                  expected.substr(8,2) + " " + expected.substr(11,5) + "', e:var('t.mtime2')); "
+                  "e:tag{'var',name='t.nodata',system='file_update_time',file='missing.dat',"
+                  "format='yyyy-MM-dd hh:mm',noexist='NO DATA.'}; "
+                  "assert(e:var('t.nodata')=='NO DATA.', e:var('t.nodata'))",
+                  "file update time query"),
+              "file_update_time formats existing save mtimes and reports noexist");
+    }
     Check(slot_engine.LoadSnapshot("one.dat") && slot_engine.LoadSnapshot("two.dat"),"each checkpoint reloads its own graph");
     Check(!slot_engine.SaveSnapshot("system.dat") && !slot_engine.SaveSnapshot("saveg.dat"),"scenario saves cannot overwrite global banks");
     std::vector<uint8_t> original_global;
