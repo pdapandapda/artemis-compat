@@ -1018,11 +1018,11 @@ int LuaEngine::l_var(lua_State *L) {
         auto sit = self->sysvals_.find(key);
         Log(kLogDebug, std::string("e:var('") + name + "') -> sys " +
                            (sit == self->sysvals_.end() ? "(miss)" : sit->second));
-        // Unassigned bare tag parameters use the numeric sentinel expected
-        // by legacy parameter fallbacks. Named variable banks retain their
+        // Unassigned variables and bare tag parameters use the numeric
+        // sentinel expected by legacy parameter fallbacks (first.iet checks an
+        // unset g.system_init against "0"); system-value queries keep their
         // empty-string default, and an explicitly stored empty value wins.
-        const char* missing = key.find('.') == std::string::npos &&
-                              std::string(name).rfind("s.", 0) != 0 ? "0" : "";
+        const char* missing = std::string(name).rfind("s.", 0) == 0 ? "" : "0";
         lua_pushstring(L, sit == self->sysvals_.end() ? missing : sit->second.c_str());
     } else {
         lua_pushlstring(L, it->second.data(),it->second.size());
@@ -2289,15 +2289,16 @@ int LuaEngine::l_getScriptWaitReason(lua_State *L) {
     return 1;
 }
 
-// e:random() — uniform [0,1) (official: 无参数 → number). Used by the media
-// framework (sysvo voice pick) expecting a float for % arithmetic.
+// e:random() — non-negative integer in the original Windows CRT range
+// (0..32767). KrKr2-Next uses `% n`; the Artemis adv helper divides by 32768
+// and recurses. Used by media/voice selection and title UI.
 int LuaEngine::l_random(lua_State *L) {
-    // KrKr2-Next: the adv framework uses `e:random() % n + 1` everywhere
-    // (sysvo.lua, config.lua, image.lua …) — a C-rand()-style non-negative
-    // integer. Returning a [0,1) float made `%` yield a fractional index, so
-    // `t[ch]` in sysvo.lua was nil and START on the title screen aborted with
-    // "attempt to index field '?'".
-    lua_pushinteger(L, static_cast<lua_Integer>(rand()));
+    // KrKr2-Next and the Artemis adv framework both expect a non-negative
+    // integer, matching the original Windows CRT RAND_MAX (0..32767). The
+    // Artemis `rand(no)` helper divides by 32768/16384/... and recurses until
+    // the value fits, so a larger libc RAND_MAX overflows the Lua stack; a
+    // [0,1) float also breaks `% n` indexing.
+    lua_pushinteger(L, static_cast<lua_Integer>(rand() % 32768));
     return 1;
 }
 
@@ -2614,9 +2615,19 @@ bool LuaEngine::DispatchTag(const std::string &tag,
                             const std::vector<std::pair<std::string, std::string>> &attrs,
                             bool apply_filter) {
     if (!L_) return false;
+    // Resolve $variables before the framework tag filter: its Lua handlers
+    // (tags.bgm etc.) receive concrete attribute values, just like native
+    // handlers and calllua.
+    std::vector<std::pair<std::string, std::string>> resolved_attrs;
+    if (apply_filter) {
+        resolved_attrs.reserve(attrs.size());
+        for (const auto &kv : attrs)
+            resolved_attrs.emplace_back(kv.first, ResolveValue(kv.second));
+    }
+    const auto &dispatch_attrs = apply_filter ? resolved_attrs : attrs;
     std::string replacement;
     if (apply_filter) {
-        const int filtered = FilterTag(tag, attrs, &replacement);
+        const int filtered = FilterTag(tag, dispatch_attrs, &replacement);
         if (filtered == 1) return true; // intercepted
     }
     const std::string &effective = (apply_filter && !replacement.empty()) ? replacement : tag;
@@ -2628,7 +2639,7 @@ bool LuaEngine::DispatchTag(const std::string &tag,
     lua_newtable(L_);                  // tag table
     lua_pushlstring(L_, effective.c_str(), effective.size());
     lua_rawseti(L_, -2, 1);
-    for (const auto &kv : attrs) {
+    for (const auto &kv : dispatch_attrs) {
         lua_pushlstring(L_, kv.first.c_str(), kv.first.size());
         lua_pushlstring(L_, kv.second.c_str(), kv.second.size());
         lua_settable(L_, -3);

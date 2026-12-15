@@ -83,14 +83,9 @@ public:
     // stores these directly rather than source labels).
     void GotoIndex(size_t index);
     void Halt() { halted_ = true; }
-    // Anchor the runner on the boot script (system/first.iet) after the boot
-    // interpreter ran its *top: the original engine keeps the runner parked
-    // in first.iet, so bare-label tags queued during boot (initLua2's
-    // `jump label=game_start`) resolve there — not in the macro files the
-    // boot macroadds load. The runner is left halted (first.iet's [stop]);
-    // anchor labels fill the cross-file index without overwriting the macro
-    // registrations (game_start exists in both first.iet and macro2.iet —
-    // the macro file must keep winning bare lookups from other contexts).
+    // Load `file` and park the runner at its start without executing it. The
+    // boot framework now runs system/first.iet through Jump/ExecuteLine itself;
+    // this helper remains for hosts that need a parked script anchor.
     bool LoadBootAnchor(const std::string &file);
     // A load replaces the old scenario and any suspended menu/event frames.
     void DiscardFlow();

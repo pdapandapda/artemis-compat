@@ -41,7 +41,7 @@ bool PackManager::OpenChain(const std::string &base_path,
     // (e.g. a missing `.001`), so scan a bounded index range and load whichever
     // exist instead of stopping at the first missing volume. Order is preserved
     // so "later pack wins" still holds.
-    for (uint32_t idx = 0; idx < 64; ++idx) {
+    for (uint32_t idx = 0; idx < 1000; ++idx) {
         char suffix[16];
         std::snprintf(suffix, sizeof(suffix), ".%03u", idx);
         const std::string patch_path = base_path + suffix;

@@ -138,6 +138,36 @@ int main() {
     Check(ctx.lua().DoString("assert(after_sysvo_error==29)", "boot callback boundary"),
           "boot instructions after a callback failure still execute");
     ctx.Shutdown();
+    // Boot scripts use real control flow: only the taken branch runs, and a
+    // Lua-originated call during boot returns to the following boot line.
+    const auto flow = root / "boot-control-flow";
+    fs::create_directories(flow);
+    write(flow, {{"system/first.iet", R"(
+    [lua]
+        boot_branch = boot_branch or 'none'
+        boot_called = boot_called or 0
+        function boot_pick(e, p) boot_branch = p.branch end
+        function boot_init(e) e:tag{'call', file='system/flow.iet'} end
+    [/lua]
+    [calllua function=boot_init]
+    [if estimate="$g.pick == 1"]
+        [calllua function=boot_pick branch=one]
+    [elseif estimate="$g.pick == 2"]
+        [calllua function=boot_pick branch=two]
+    [else]
+        [calllua function=boot_pick branch=other]
+    [/if]
+    [stop]
+    )"},
+                 {"system/flow.iet", "[lua]\n        boot_called = (boot_called or 0) + 1\n    [/lua]\n    [return]\n"}});
+    Check(ctx.Open(flow.string(), "android") && ctx.Start(false), "initialize control-flow boot");
+    Check(ctx.lua().DoString("e:tag{'var', name='g.pick', data='2'}", "boot branch var"),
+          "seed boot branch variable");
+    Check(ctx.BootFramework(), "boot executes conditional script control flow");
+    Check(ctx.lua().DoString(
+              "assert(boot_branch == 'two' and boot_called == 1)", "boot branch result"),
+          "boot runs only the taken branch and returns from a Lua-issued call");
+    ctx.Shutdown();
     // ResetSession retires the runner before lua_close executes __gc.
     // Finalizers may query the bridge but must not invoke retired flow hooks.
     const auto finalizer = root / "retired-runner-finalizer";

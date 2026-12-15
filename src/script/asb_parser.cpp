@@ -838,10 +838,14 @@ bool ParseIetScript(const std::string &text, AsbScript *out) {
                                                 ? std::string::npos : eol - pos);
         if (eol == std::string::npos) pos = text.size() + 1;
         else pos = eol + 1;
-        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        while (!line.empty() &&
+               (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
+        size_t lead = 0;
+        while (lead < line.size() && (line[lead] == ' ' || line[lead] == '\t')) ++lead;
+        const std::string trimmed = line.substr(lead);
 
         if (in_lua) {
-            if (line == "[/lua]") {
+            if (trimmed == "[/lua]") {
                 AsbLine l;
                 l.command = "\x02LUA";
                 l.attrs.emplace_back("code", lua_code);
@@ -856,26 +860,25 @@ bool ParseIetScript(const std::string &text, AsbScript *out) {
         // /* */ block comment (macro.iet comments out its deprecated macros
         // this way — including a second, dead *終端 definition).
         if (in_block_comment) {
-            if (line.find("*/") != std::string::npos) in_block_comment = false;
+            if (trimmed.find("*/") != std::string::npos) in_block_comment = false;
             continue;
         }
-        if (line.rfind("/*", 0) == 0) {
-            if (line.find("*/") == std::string::npos) in_block_comment = true;
+        if (trimmed.rfind("/*", 0) == 0) {
+            if (trimmed.find("*/") == std::string::npos) in_block_comment = true;
             continue;
         }
         // comment / blank
-        const std::string trimmed = line.substr(0, 2);
-        if (line.empty() || trimmed == "//") continue;
-        if (line.size() > 1 && line[0] == '*') {
+        if (trimmed.empty() || trimmed.rfind("//", 0) == 0) continue;
+        if (trimmed.size() > 1 && trimmed[0] == '*') {
             AsbLine l;
             l.is_label = true;
-            l.command = line.substr(1);
+            l.command = trimmed.substr(1);
             out->labels.emplace_back(l.command, out->lines.size());
             out->lines.push_back(std::move(l));
             continue;
         }
-        if (line == "[lua]") { in_lua = true; lua_code.clear(); continue; }
-        if (line.size() >= 2 && line.front() == '[') {
+        if (trimmed == "[lua]") { in_lua = true; lua_code.clear(); continue; }
+        if (trimmed.size() >= 2 && trimmed.front() == '[') {
             // Split the physical line into its bracket groups: text .iet
             // scripts put a whole one-line branch on a single line
             // ([if estimate=…][var …][/if]), and tolerate a trailing `//`
@@ -885,22 +888,22 @@ bool ParseIetScript(const std::string &text, AsbScript *out) {
             size_t j = 0;
             std::vector<std::string> groups;
             bool balanced = true;
-            while (j < line.size() && line[j] == '[') {
+            while (j < trimmed.size() && trimmed[j] == '[') {
                 size_t depth = 0, k = j;
                 bool in_quote = false;
-                for (; k < line.size(); ++k) {
-                    const char c = line[k];
+                for (; k < trimmed.size(); ++k) {
+                    const char c = trimmed[k];
                     if (in_quote) { if (c == '"') in_quote = false; continue; }
                     if (c == '"') { in_quote = true; continue; }
                     if (c == '[') ++depth;
                     else if (c == ']') { --depth; if (depth == 0) { ++k; break; } }
                 }
                 if (depth != 0) { balanced = false; break; }
-                groups.push_back(line.substr(j + 1, k - j - 2));
+                groups.push_back(trimmed.substr(j + 1, k - j - 2));
                 j = k;
-                while (j < line.size() && (line[j] == ' ' || line[j] == '\t')) ++j;
+                while (j < trimmed.size() && (trimmed[j] == ' ' || trimmed[j] == '\t')) ++j;
             }
-            std::string rest = line.substr(j);
+            std::string rest = trimmed.substr(j);
             const size_t a = rest.find_first_not_of(" \t");
             rest = (a == std::string::npos) ? std::string() : rest.substr(a);
             if (balanced && !groups.empty() &&

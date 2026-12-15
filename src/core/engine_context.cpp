@@ -162,36 +162,6 @@ bool EngineContext::BootFramework(bool drain_boot_queue) {
     runner_->SetPackSource(packs_.get());
     runner_->SetLuaEngine(lua_.get());
 
-    IetRunner iet(packs_.get(), lua_.get());
-    if (!iet.Run("system/first.iet")) {
-        Log(kLogError, "engine: system/first.iet missing; boot aborted");
-        return false;
-    }
-    // Park the script runner on the boot script so bare-label tags queued by
-    // the boot chain resolve in first.iet (see AsbRunner::LoadBootAnchor).
-    runner_->LoadBootAnchor("system/first.iet");
-    // CLI harness order: drain the boot jumps before the frame-loop handlers
-    // exist (the estag03 "call" is user-triggered and is not queued here).
-    if (drain_boot_queue) {
-        while (lua_->HasQueuedTag()) {
-            std::string name;
-            std::vector<std::pair<std::string, std::string>> attrs;
-            if (!lua_->PopQueuedTag(&name, &attrs)) break;
-            if (name == "jump") {
-                std::string file, label;
-                for (const auto &kv : attrs) {
-                    if (kv.first == "file") file = kv.second;
-                    else if (kv.first == "label") label = kv.second;
-                }
-                Log(kLogInfo, "boot queued [" + name + "] file=" + file +
-                                  " label=" + label);
-                runner_->Jump(file, label);
-            } else {
-                lua_->DispatchTag(name, attrs, false);
-            }
-        }
-    }
-
     lua_->SetScriptRunner(runner_.get());
     AsbRunner *r = runner_.get();
     lua_->SetJumpHandler([r](const std::string &file, const std::string &label) {
@@ -209,6 +179,39 @@ bool EngineContext::BootFramework(bool drain_boot_queue) {
         }
         if (!r->Return()) r->Halt();
     });
+
+    if (!runner_->Jump("system/first.iet", "")) {
+        Log(kLogError, "engine: system/first.iet missing; boot aborted");
+        return false;
+    }
+    // Execute the boot script synchronously until it reaches a wait or halt.
+    // The AsbRunner line model applies the script's own if/elseif/jump/call
+    // control flow and executes its [lua] blocks on load.
+    for (int step = 0; step < 100000 && runner_->Loaded() &&
+                       !runner_->Halted() && !lua_->IsWaiting(); ++step) {
+        if (!runner_->ExecuteLine(*lua_)) break;
+    }
+    // CLI harness order: drain the boot jumps before the frame-loop handlers
+    // exist (the estag03 "call" is user-triggered and is not queued here).
+    if (drain_boot_queue) {
+        while (!lua_->IsWaiting() && lua_->HasQueuedTag()) {
+            std::string name;
+            std::vector<std::pair<std::string, std::string>> attrs;
+            if (!lua_->PopQueuedTag(&name, &attrs)) break;
+            if (name == "jump") {
+                std::string file, label;
+                for (const auto &kv : attrs) {
+                    if (kv.first == "file") file = kv.second;
+                    else if (kv.first == "label") label = kv.second;
+                }
+                Log(kLogInfo, "boot queued [" + name + "] file=" + file +
+                                  " label=" + label);
+                runner_->Jump(file, label);
+            } else {
+                lua_->DispatchTag(name, attrs, false);
+            }
+        }
+    }
     Log(kLogInfo, "engine: boot sequence finished");
     return true;
 }

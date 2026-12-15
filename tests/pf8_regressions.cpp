@@ -209,6 +209,28 @@ void TestPackChainGap() {
     std::filesystem::remove(vol2);
 }
 
+void TestPackChainHighVolume() {
+    const std::string base =
+        WriteTemp(BuildPack('8', {{"base.txt", {'B'}}}), "artc_high_root.pfs");
+    const std::string late = base + ".099";
+    {
+        const auto bytes = BuildPack('8', {{"base.txt", {'X'}}, {"late.txt", {'L'}}});
+        std::ofstream out(late, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char *>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+    }
+    artc::PackManager packs;
+    Check(packs.OpenChain(base, {}), "open chain with a high patch volume");
+    Check(packs.Packs().size() == 2, "high-numbered patch volume is loaded");
+    std::vector<uint8_t> out;
+    Check(packs.Read("base.txt", out) && out == std::vector<uint8_t>({'X'}),
+          "high-numbered patch overrides the base pack");
+    Check(packs.Read("late.txt", out) && out == std::vector<uint8_t>({'L'}),
+          "entry from a high-numbered patch is visible");
+    std::filesystem::remove(late);
+    std::filesystem::remove(base);
+}
+
 void TestDescriptorProvider() {
 #if defined(_WIN32)
     // The descriptor provider is used by SAF hosts; Windows keeps the path
@@ -238,6 +260,7 @@ int main() {
     TestShiftJisLookup();
     TestDecodeToUtf8();
     TestPackChainGap();
+    TestPackChainHighVolume();
     TestDescriptorProvider();
     if (g_failures == 0) std::cout << "pf8_regressions: ok\n";
     return g_failures == 0 ? 0 : 1;

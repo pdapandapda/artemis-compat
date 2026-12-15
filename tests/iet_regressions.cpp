@@ -1,9 +1,10 @@
 // iet_regressions.cpp — .iet line model + linear interpreter + path parity.
 //
-// Covers the two .iet execution paths: IetRunner (linear, used for the
-// framework's system/first.iet) and AsbRunner (the same text parsed into the
-// control-flow line model). For a script without branching both must dispatch
-// the exact same tag sequence. Fixtures are generated text only.
+// Covers the two .iet execution paths: IetRunner (linear interpreter kept for
+// synthetic fixtures/CLI script runs) and AsbRunner (the text parsed into the
+// control-flow line model used by system/first.iet and scenario scripts). For a
+// script without branching both must dispatch the exact same tag sequence.
+// Fixtures are generated text only.
 
 #include "config/ini.h"
 #include "log/logger.h"
@@ -127,16 +128,18 @@ const char *kCommentScript =
 
 const char *kPositionalScript =
     "[lua]\n"
+    "e:tag{'var', name='t.filtered', data='resolved-value'}\n"
     "e:setTagFilter(function(e, tag, p)\n"
     "  if tag == 'ietPositional' then\n"
     "    assert(p['0'] == '0' and p['1'] == '37' and p['2'] == 'part one')\n"
     "    assert(p.file == 'demo' and p['3'] == '-2')\n"
     "    assert(p['4'] == '' and p['5'] == 'a=b,c')\n"
+    "    assert(p.resolved == 'resolved-value')\n"
     "    e:tag{'ietParamsVerified'}\n"
     "  end\n"
     "  return 0\n"
     "end)\n[/lua]\n"
-    "[ietPositional 0 37 \"part one\" file=\"demo\" -2 \"\" \"a=b,c\"]\n"
+    "[ietPositional 0 37 \"part one\" file=\"demo\" -2 \"\" \"a=b,c\" resolved=\"$t.filtered\"]\n"
     "[stop]\n";
 
 std::vector<std::string> OnlyIetSteps(const std::vector<std::string> &steps) {
@@ -174,6 +177,15 @@ int main() {
         ini.Parse(std::string(ini_bytes.begin(), ini_bytes.end()));
 
     // ---- 1) .iet line model -------------------------------------------------
+    {
+        artc::AsbScript indented;
+        Check(artc::ParseIetScript(
+                  "  [lua]\n    indented_value = 1\n  [/lua]\n  [ietIndented]\n",
+                  &indented) && indented.lines.size() == 2 &&
+                  indented.lines[0].command == "\x02LUA" &&
+                  indented.lines[1].command == "ietIndented",
+              "indented .iet control lines stay tags");
+    }
     {
         artc::AsbScript script;
         Check(artc::ParseIetScript(artc::PreprocessScript(kLinearScript), &script),

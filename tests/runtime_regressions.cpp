@@ -418,7 +418,7 @@ int main(int argc, char** argv) {
         "assert(e:var('t.count')=='3'); "
         "local data='a'..string.char(0)..'b'; e:tag{'var',name='save.binary',data=data}; "
         "assert(e:var('save.binary')==data); e:tag{'var',name='save.binary',system='delete'}; "
-        "assert(e:var('save.binary')=='')", "variable expressions"),
+        "assert(e:var('save.binary')=='0')", "variable expressions"),
         "script conditions compute numbers and variable banks retain binary strings");
     lua.DispatchTag("wait",{{"time","$t.count*1000"},{"input","0"}});
     Check(lua.IsWaiting(),"tag attributes resolve expressions before their command consumes them");
@@ -613,11 +613,17 @@ int main(int argc, char** argv) {
 
     Check(lua.DoString(R"(
         assert(e:var('unassigned_parameter') == '0')
-        assert(e:var('t.unassigned_parameter') == '')
+        assert(e:var('t.unassigned_parameter') == '0')
+        assert(e:var('g.system_init') == '0')
         e:tag{'var',name='unassigned_parameter',data=''}
+        e:tag{'var',name='t.unassigned_parameter',data=''}
         assert(e:var('unassigned_parameter') == '')
-    )", "unassigned tag parameter"), "bare parameter defaults distinguish unset from explicit empty values");
+        assert(e:var('t.unassigned_parameter') == '')
+    )", "unassigned tag parameter"), "unset variables default to zero while explicit empty values win");
 
+    Check(lua.DoString("local r=e:random(); assert(type(r)=='number' and "
+                       "r==math.floor(r) and r>=0 and r<=32767)",
+                       "random range"), "e:random returns a 0..32767 integer");
     artc::Compositor compositor;
     compositor.SetProps("500.1", {{"w", "100"}, {"h", "100"}});
     const_cast<artc::Layer&>(compositor.Layers().front()).texture = 1;
