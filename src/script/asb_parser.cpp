@@ -733,7 +733,7 @@ bool AsbRunner::ExecuteOneLine(LuaEngine& lua) {
         params.reserve(line.attrs.size());
         for (const auto &kv : line.attrs)
             params.emplace_back(kv.first, lua.ResolveValue(kv.second));
-        lua.CallEvent(attr("function"), params, false);
+        lua.CallEvent(lua.ResolveValue(attr("function")), params, false);
     }
     else if (line.command == "jump" || line.command == "call") {
         const std::string file = attr("file").empty() ? current_file_ : attr("file");

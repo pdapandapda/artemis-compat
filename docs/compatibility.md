@@ -12,9 +12,9 @@ E-mote 的逐项证据、未知项和排期以[能力证据](emote-capability-ev
 | --- | --- |
 | **包层** | pf8 读取器与自动派生密钥（`SHA1(file[7:7+index_size])`，20B 周期 XOR）；多包补丁链（`.000/.001/…`）覆盖；链条未命中时回退读取包旁散装文件，拒绝绝对路径与 `..` |
 | **配置** | `system.ini` 的 WINDOWS／ANDROID／IOS／WASM／SWITCH／PS4 节 |
-| **脚本** | Lua 5.1.5 与 `e` 桥表；`system/init.lua` 启动链、adv 框架；iet 解释器；可重入原生 asb runner；`$` 表达式求值；按键 override、逐帧边沿派发、事件过滤器与 auto-read |
+| **脚本** | Lua 5.1.5 与 `e` 桥表；`system/init.lua` 启动链、adv 框架；iet 解释器；可重入原生 asb runner；`$` 表达式求值；`calllua` 的 `function` 属性支持 `$` 变量；按键 override、逐帧边沿派发、事件过滤器与 auto-read |
 | **文本** | 消息层 `chgmsg`／`print`／`rt`；stb_truetype 多行栅格化；按层 font rect 与 wrap 折行；对齐、描边、ruby、基本禁则／悬挂、逐字入场、点击补全与按层多页 |
-| **图层** | lyc／lyprop／lydel／lyevent；按图层 ID 排序；父子变换与逆矩阵命中测试；draggable／dragarea；lytween、trans 和 lyshader；中间层蒙版／裁剪 |
+| **图层** | lyc／lyprop／lydel／lyevent；按图层 ID 排序；父子变换与逆矩阵命中测试；draggable／dragarea；lytween／tween（带 `delay` 时先保持 `from` 起始值再动画）、trans 和 lyshader；中间层蒙版／裁剪 |
 | **渲染** | GLES2 层合成器、stage 坐标与 SIDECUT letterbox 视口；场景 FBO；`takess`／`savess` PNG 快照；draw[] 层诊断日志 |
 | **音频** | stb_vorbis 分块流与平台音频后端（OpenSL ES／OHAudio／AudioUnit／ALSA）；BGM／SE／语音；曲目接续、逻辑声道、定时增益／声像与交叉淡化；`[wait se=]`、`setonsoundfinish` 和生命周期静音 |
 | **视频** | 可选 FFmpeg 解复用／解码；支持全屏或指定图层、循环、等待与取消键 |

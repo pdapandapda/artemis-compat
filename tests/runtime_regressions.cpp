@@ -590,17 +590,22 @@ int main(int argc, char** argv) {
 
     // A negative repeat flag is not itself an infinite duration: zero-time
     // work executes once after its delay, and that finite delay must block.
+    // A delayed tween with an explicit `from` holds that start value from the
+    // moment it is armed, so the layer cannot show its previous value for the
+    // length of `delay` and then pop to `from`.
     {
         artc::Compositor delayed;
         delayed.Init(1280, 720);
-        delayed.AddTween("delayed", {{"left","0,100"},{"time","0"},
+        delayed.AddTween("delayed", {{"left","20,100"},{"time","0"},
                                    {"delay","50"},{"yoyo","-1"}}, 1050);
         Check(delayed.PendingAnimationMs(1050)==50 &&
               delayed.PendingBlockingAnimationMs(1050)==50,
               "zero-duration negative-repeat segment retains its finite delay");
         Check(delayed.PendingBlockingAnimationMs(1075)==25,
               "finite delayed work retains the remaining deadline");
-        Check(!delayed.Update(1075), "delayed zero-time work has not started early");
+        Check(delayed.Update(1075), "delayed segment arms its start value during the delay");
+        Check(delayed.GetLayerInfo("delayed").left==20,
+              "delayed segment holds its explicit start value while waiting");
         Check(delayed.Update(1100), "delayed zero-time work executes at its deadline");
         Check(delayed.PendingAnimationMs(1100)==0 &&
               delayed.PendingBlockingAnimationMs(1100)==0,
@@ -608,6 +613,61 @@ int main(int argc, char** argv) {
         const auto final=delayed.GetLayerInfo("delayed");
         Check(final.found && final.left==100,
               "finite delayed segment applies its final property once");
+    }
+
+    // Right-click menu open: ui.iet arms alpha="0,255" time=200 delay=200 on
+    // a layer that is already at alpha 255. The menu must stay transparent
+    // through the delay and then fade in, instead of showing for 200 ms,
+    // vanishing when the tween starts from 0, and fading back in (flash).
+    {
+        artc::Compositor fade;
+        fade.Init(1280, 720);
+        fade.SetProps("500", {{"alpha","255"}});
+        fade.Update(100);
+        fade.AddTween("500", {{"alpha","0,255"},{"time","200"},
+                              {"delay","200"},{"ease","easeout_quad"}}, 100);
+        fade.Update(100);
+        Check(fade.GetLayerInfo("500").alpha==0,
+              "delayed fade holds alpha 0 before its delay elapses");
+        fade.Update(250);
+        Check(fade.GetLayerInfo("500").alpha==0,
+              "delayed fade stays hidden for the full delay");
+        fade.Update(350);
+        const float mid = fade.GetLayerInfo("500").alpha;
+        Check(mid>0 && mid<255, "delayed fade progresses smoothly after the delay");
+        fade.Update(500);
+        Check(fade.GetLayerInfo("500").alpha>=254.9f,
+              "delayed fade reaches full opacity without a late reset");
+    }
+
+    // Tween-set segments scheduled after an earlier segment must not arm
+    // their `from` value before their scheduled start_ms arrives.
+    {
+        artc::Compositor chain;
+        chain.Init(1280, 720);
+        chain.SetProps("700", {{"alpha","10"}});
+        chain.Update(600);
+        chain.BeginTweenSet();
+        chain.AddTween("700", {{"param","alpha"},{"from","0"},{"to","50"},
+                               {"time","100"}}, 600);
+        chain.AddTween("700", {{"param","alpha"},{"from","50"},{"to","100"},
+                               {"time","100"}}, 600);
+        chain.EndTweenSet(600);
+        chain.Update(600);
+        Check(chain.GetLayerInfo("700").alpha==0,
+              "tween-set first segment arms its start value");
+        chain.Update(650);
+        const float mid = chain.GetLayerInfo("700").alpha;
+        Check(mid>0 && mid<50, "tween-set first segment animates");
+        chain.Update(700);
+        Check(chain.GetLayerInfo("700").alpha==50,
+              "tween-set hands over at the exact segment boundary");
+        chain.Update(750);
+        const float later = chain.GetLayerInfo("700").alpha;
+        Check(later>50 && later<100, "tween-set second segment animates after handover");
+        chain.Update(800);
+        Check(chain.GetLayerInfo("700").alpha==100,
+              "tween-set finishes on its final value");
     }
     artc::AutoReadTimer reading;
     Check(!reading.Ready(0, 100, true), "voice/text blocks the auto timer");

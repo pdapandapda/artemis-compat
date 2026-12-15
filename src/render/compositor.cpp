@@ -995,7 +995,7 @@ bool Compositor::Update(double now_ms) {
     for (auto it = tweens_.begin(); it != tweens_.end();) {
         Tween &tw = *it;
         const double since = now_ms - tw.start_ms;
-        if (since < tw.delay_ms) { ++it; continue; }
+        if (since < 0) { ++it; continue; }  // future tween-set segment
         Layer *target = nullptr;
         if (const uint32_t found = FindLayer(tw.id); found != kNoLayer) target = &layers_[found];
         if (!target) { it = tweens_.erase(it); continue; }
@@ -1004,8 +1004,18 @@ bool Compositor::Update(double now_ms) {
             if (tw.from_current) {
                 float cur = tw.to;
                 if (ReadParam(*target, tw.param, &cur)) tw.from = cur;
+            } else {
+                // A delayed tween holds its explicit start value from the
+                // moment it is armed. Without this, a layer keeps its old
+                // value during `delay` and snaps to `from` when the delayed
+                // segment begins -- e.g. ui.iet's menu_open tween
+                // alpha="0,255" delay=200 made the just-opened menu flash
+                // away before fading back in.
+                ApplyParam(*target, tw.param, tw.from);
+                changed = true;
             }
         }
+        if (since < tw.delay_ms) { ++it; continue; }
         const double run = since - tw.delay_ms;
         const bool done = tw.time_ms <= 0 ||
             (tw.repeat >= 0 && run >= tw.time_ms * (1.0 + tw.repeat));

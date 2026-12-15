@@ -132,8 +132,9 @@ void IetRunner::ExecBracket(const std::string &inner) {
                 params.reserve(attrs.size());
                 for (const auto &attr : attrs)
                     params.emplace_back(attr.first, lua_->ResolveValue(attr.second));
-                if (!lua_->CallEvent(kv.second, params, false))
-                    Log(kLogError, "iet calllua failed: " + kv.second);
+                const std::string function = lua_->ResolveValue(kv.second);
+                if (!lua_->CallEvent(function, params, false))
+                    Log(kLogError, "iet calllua failed: " + function);
                 return;
             }
         }

@@ -160,6 +160,16 @@ const char *kTextScript =
     "正文[行末]\n"
     "[stop]\n";
 
+const char *kCallLuaVarScript =
+    "[lua]\n"
+    "calllua_hits = 0\n"
+    "function calllua_target(e) calllua_hits = calllua_hits + 1 end\n"
+    "e:tag{'var', name='t.callfn', data='calllua_target'}\n"
+    "[/lua]\n"
+    "[calllua function=\"$t.callfn\"]\n"
+    "[lua]\nassert(calllua_hits == 1)\n[/lua]\n"
+    "[stop]\n";
+
 const char *kPositionalScript =
     "[lua]\n"
     "e:tag{'var', name='t.filtered', data='resolved-value'}\n"
@@ -198,6 +208,7 @@ int main() {
             {"linear.iet", kLinearScript},
             {"comments.iet", kCommentScript},
             {"positional.iet", kPositionalScript},
+            {"callluavar.iet", kCallLuaVarScript},
             {"text.iet", kTextScript},
             {"main.iet", kMenuQueueScript},
             {"menu.iet", kMenuQueueMenu},
@@ -424,6 +435,26 @@ int main() {
                   std::vector<std::string>{"ietParamsVerified", "ietPositional"},
               linear ? "linear path preserves positional parameters" :
                        "asb path preserves positional parameters");
+    }
+
+    // ---- 6b) calllua function names resolve $variables on both paths -------
+    for (bool linear : {true, false}) {
+        artc::LuaEngine lua;
+        Check(lua.Init(&packs, ini, "android", 1280, 720), "lua init (dynamic calllua)");
+        if (linear) {
+            artc::IetRunner iet(&packs, &lua);
+            Check(iet.Run("callluavar.iet"), "linear dynamic calllua fixture");
+        } else {
+            artc::AsbRunner runner;
+            runner.SetPackSource(&packs);
+            runner.SetLuaEngine(&lua);
+            Check(runner.Jump("callluavar.iet", ""), "load dynamic calllua fixture");
+            for (int i = 0; i < 200 && runner.Loaded() && !runner.Halted(); ++i)
+                runner.ExecuteLine(lua);
+        }
+        Check(lua.DoString("assert(calllua_hits == 1)", "dynamic calllua"),
+              linear ? "linear calllua resolves function=\"$variable\""
+                     : "asb calllua resolves function=\"$variable\"");
     }
 
     // ---- 7) raw scenario text dispatches as print with trailing tags --------
