@@ -625,6 +625,37 @@ int main(int argc, char** argv) {
                        "r==math.floor(r) and r>=0 and r<=32767)",
                        "random range"), "e:random returns a 0..32767 integer");
     {
+        artc::Compositor skip_compositor;
+        artc::LuaEngine skip_lua;
+        Check(skip_lua.Init(&packs, ini, "android", 1280, 720, &skip_compositor),
+              "skip engine init");
+        Check(skip_lua.DoString(R"(
+            skip_in=0; skip_out=0
+            function skip_in_cb(e,p) skip_in=skip_in+1 end
+            function skip_out_cb(e,p) skip_out=skip_out+1 end
+            e:tag{'setoncommandskipin', handler='calllua', ['function']='skip_in_cb'}
+            e:tag{'setoncommandskipout', handler='calllua', ['function']='skip_out_cb'}
+            e:tag{'skip', allow='1'}
+            e:tag{'exec', command='skip', mode='1'}
+            assert(e:var('s.status.commandskip') == '1')
+            e:tag{'@'}
+        )", "skip mode setup"), "skip tag enables command skip status");
+        Check(skip_lua.HasWaitState(), "skip click wait state exists");
+        Check(!skip_lua.IsWaiting(), "skip clears input wait barrier");
+        Check(skip_lua.DoString(R"(
+            e:tag{'exec', command='skip', mode='0'}
+            assert(e:var('s.status.commandskip') == '0')
+            assert(skip_in == 1 and skip_out == 1)
+            e:tag{'skip', allow='1'}
+            e:tag{'exec', command='skip', mode='1'}
+            e:tag{'skip', allow='0'}
+            assert(e:var('s.status.commandskip') == '0')
+            e:tag{'skip', allow='0'}
+            e:tag{'exec', command='skip', mode='1'}
+            assert(e:var('s.status.commandskip') == '0')
+        )", "skip disable"), "skip allow=0 and exec mode=0 stop skip and fire callbacks");
+    }
+    {
         std::vector<std::string> commands;
         lua.SetWindowHandler([&](const std::string &command) {
             commands.push_back(command);

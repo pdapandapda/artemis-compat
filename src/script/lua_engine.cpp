@@ -1557,6 +1557,31 @@ void LuaEngine::DispatchFrameInput() {
     if (click && (direct_click || !input_.Overridden(1) || input_.Query(1,InputState::Decide)))
         DispatchClick(x, y, !direct_click || !input_.Overridden(1) ||
                               input_.Query(1, InputState::Decide));
+    // Auto/skip stop keys and Ctrl control-skip (framework keyconfig roles):
+    // pressing any key in role 10 stops auto, role 13 stops command skip,
+    // and holding a role 14 key (Ctrl) drives oncontrolskipin/out.
+    auto any_decide = [&](int role) {
+        const auto it = key_roles_.find(role);
+        if (it == key_roles_.end()) return false;
+        for (int key : it->second)
+            if (input_.Query(key, InputState::Decide)) return true;
+        return false;
+    };
+    if (auto_enabled_ && any_decide(10)) SetAutoMode(false);
+    if (sysvals_["status.commandskip"] == "1" && any_decide(13)) SetSkipMode(false);
+    {
+        const auto role14 = key_roles_.find(14);
+        bool held = false;
+        if (role14 != key_roles_.end())
+            for (int key : role14->second)
+                if (input_.Query(key, InputState::Down) ||
+                    input_.Query(key, InputState::Push)) { held = true; break; }
+        const bool active = sysvals_["status.controlskip"] == "1";
+        if (held != active) {
+            sysvals_["status.controlskip"] = held ? "1" : "0";
+            FireNamedEvent(held ? "oncontrolskipin" : "oncontrolskipout");
+        }
+    }
     // Key callbacks can alter their registrations, enqueue scripts, or emit
     // another virtual key. Iterate key ids, then evaluate the click role once.
     for (int key=2;key<InputState::Count;++key) {
@@ -1928,6 +1953,14 @@ void LuaEngine::SetAutoMode(bool enabled) {
     if (script_runner_) script_runner_->EndEvent(token);
 }
 
+void LuaEngine::SetSkipMode(bool enabled) {
+    if (enabled && !skip_allowed_) return;
+    if (skip_enabled_ == enabled) return;
+    skip_enabled_ = enabled;
+    sysvals_["status.commandskip"] = enabled ? "1" : "0";
+    FireNamedEvent(enabled ? "oncommandskipin" : "oncommandskipout");
+}
+
 void LuaEngine::FireNamedEvent(const std::string &key) {
     const auto it = named_events_.find(key);
     if (it == named_events_.end()) return;
@@ -2015,6 +2048,16 @@ bool LuaEngine::IsWaiting() {
     // uses HasWaitState for its terminal boundary, so this cannot hide the
     // restored wait once StartDebugSkip's target has been reached.
     if (script_runner_ && script_runner_->DebugSkipActive()) return false;
+    // Command/control skip fast-forwards input waits: clear the barrier and
+    // let the runner drain pending tags on the next step. Stop keys in role
+    // 13 are handled in DispatchFrameInput.
+    if ((sysvals_["status.commandskip"] == "1" ||
+         sysvals_["status.controlskip"] == "1") &&
+        (waiting_ || timed_wait_ || se_wait_)) {
+        if (compositor_) compositor_->FinishText(NowMs());
+        SetWaiting(false);
+        return false;
+    }
     if(!video_wait_.empty()) {
         if(videos_.count(video_wait_)) return true;
         // SetWaiting(false) announces onClickWaitOut first; video_wait_ must

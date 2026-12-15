@@ -120,6 +120,21 @@ public:
     bool PopQueuedTag(std::string *name,
                       std::vector<std::pair<std::string, std::string>> *attrs);
     bool HasQueuedTag() const { return !tag_queue_.empty(); }
+    // Script-flow scoped queue save/restore: an event handler that jumps to
+    // another script (right-click menu, save screen) must not drain the
+    // interrupted dialogue's pending click-wait tags while that UI runs.
+    using TagQueue = std::deque<std::pair<std::string,
+        std::vector<std::pair<std::string, std::string>>>>;
+    TagQueue TakeQueuedTags() {
+        TagQueue q = std::move(tag_queue_);
+        tag_queue_.clear();
+        return q;
+    }
+    void RestoreQueuedTags(TagQueue q) { tag_queue_ = std::move(q); }
+    void PrependQueuedTags(TagQueue prefix) {
+        for (auto it = prefix.rbegin(); it != prefix.rend(); ++it)
+            tag_queue_.push_front(std::move(*it));
+    }
     // Peek the name of the next queued tag ("" when empty) — lets the host
     // step loop pick up eqwait's pending "wait" at a command boundary.
     std::string QueuedTagName() const {
@@ -402,6 +417,7 @@ private:
     void AdvanceByInput();
     void SetAutoMode(bool enabled);
     void FireNamedEvent(const std::string &key);
+    void SetSkipMode(bool enabled);
     void UpdateVideos();
     void UpdateEmotes();
     // e:createEmoteLayer{...} / e:getEmoteLayer(id) / e:getEmoteVersion()
@@ -479,6 +495,7 @@ private:
     // l_getScriptWaitReason must not re-enter IsWaiting()/SetWaiting().
     bool announcing_ = false;
     bool auto_allowed_ = true, auto_enabled_ = false;
+    bool skip_allowed_ = false, skip_enabled_ = false;
     bool auto_stop_click_ = true, auto_stop_stop_ = true;
     std::vector<std::string> auto_sync_se_;
     AutoReadTimer auto_timer_;
@@ -542,8 +559,7 @@ private:
     std::function<void(const std::string &, const std::string &)> call_handler_;
     std::function<void(const std::string &)> stop_handler_;
     AsbRunner* script_runner_ = nullptr; // host owns the runner
-    std::deque<std::pair<std::string,
-                         std::vector<std::pair<std::string, std::string>>>> tag_queue_;
+    TagQueue tag_queue_;
     bool reset_requested_ = false;
     bool exit_requested_ = false;
     bool saving_ = false;

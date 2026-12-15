@@ -613,16 +613,57 @@ void GlfwError(int code, const char *description) {
 }
 
 int KeyCodeForGlfw(int key) {
+    // Windows VK-style ids used by the Artemis keyconfig tables (keyconfig_no_table).
     switch (key) {
-        case GLFW_KEY_ESCAPE:
         case GLFW_KEY_BACKSPACE: return 8;
         case GLFW_KEY_ENTER:
         case GLFW_KEY_KP_ENTER: return 13;
+        case GLFW_KEY_LEFT_SHIFT:
+        case GLFW_KEY_RIGHT_SHIFT: return 16;
+        case GLFW_KEY_LEFT_CONTROL:
+        case GLFW_KEY_RIGHT_CONTROL: return 17;
+        case GLFW_KEY_LEFT_ALT:
+        case GLFW_KEY_RIGHT_ALT: return 18;
+        case GLFW_KEY_ESCAPE: return 27;
+        case GLFW_KEY_SPACE: return 32;
+        case GLFW_KEY_PAGE_UP: return 33;
+        case GLFW_KEY_PAGE_DOWN: return 34;
         case GLFW_KEY_LEFT: return 37;
+        case GLFW_KEY_UP: return 38;
         case GLFW_KEY_RIGHT: return 39;
         case GLFW_KEY_DOWN: return 40;
-        case GLFW_KEY_UP: return 38;
-        case GLFW_KEY_SPACE: return 32;
+        case GLFW_KEY_INSERT: return 45;
+        case GLFW_KEY_DELETE: return 46;
+        case GLFW_KEY_A: return 65;
+        case GLFW_KEY_C: return 67;
+        case GLFW_KEY_L: return 76;
+        case GLFW_KEY_S: return 83;
+        case GLFW_KEY_V: return 86;
+        case GLFW_KEY_X: return 88;
+        case GLFW_KEY_Z: return 90;
+        case GLFW_KEY_F1: return 112;
+        case GLFW_KEY_F2: return 113;
+        case GLFW_KEY_F3: return 114;
+        case GLFW_KEY_F4: return 115;
+        case GLFW_KEY_F5: return 116;
+        case GLFW_KEY_F6: return 117;
+        case GLFW_KEY_F7: return 118;
+        case GLFW_KEY_F8: return 119;
+        case GLFW_KEY_KP_0: return 96;
+        case GLFW_KEY_KP_1: return 97;
+        case GLFW_KEY_KP_2: return 98;
+        case GLFW_KEY_KP_3: return 99;
+        case GLFW_KEY_KP_4: return 100;
+        case GLFW_KEY_KP_5: return 101;
+        case GLFW_KEY_KP_6: return 102;
+        case GLFW_KEY_KP_7: return 103;
+        case GLFW_KEY_KP_8: return 104;
+        case GLFW_KEY_KP_9: return 105;
+        case GLFW_KEY_KP_MULTIPLY: return 106;
+        case GLFW_KEY_KP_ADD: return 107;
+        case GLFW_KEY_KP_SUBTRACT: return 109;
+        case GLFW_KEY_KP_DECIMAL: return 110;
+        case GLFW_KEY_KP_DIVIDE: return 111;
         default: return 0;
     }
 }

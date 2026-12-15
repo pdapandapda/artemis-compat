@@ -84,6 +84,7 @@ LuaEngine::TagTable() {
     static const std::unordered_map<std::string, LuaEngine::TagHandler> k = {
         // input / auto-mode
         {"automode", &LuaEngine::TagAutoMode},
+        {"skip", &LuaEngine::TagAutoMode},
         {"exec", &LuaEngine::TagExecAutoMode},
         {"setonautomodein", &LuaEngine::TagAutoModeEvent},
         {"setonautomodeout", &LuaEngine::TagAutoModeEvent},

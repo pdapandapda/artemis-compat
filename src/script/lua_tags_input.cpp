@@ -15,6 +15,13 @@
 namespace artc {
 
 bool LuaEngine::TagAutoMode(const std::string &tag, TagAttrs &m) {
+    if (tag == "skip") {
+        if (m.count("allow")) {
+            skip_allowed_ = m["allow"] != "0";
+            if (!skip_allowed_) SetSkipMode(false);
+        }
+        return true;
+    }
     if (m.count("allow")) {
         auto_allowed_ = m["allow"] != "0";
         if (!auto_allowed_) SetAutoMode(false);
@@ -35,6 +42,10 @@ bool LuaEngine::TagExecAutoMode(const std::string &tag, TagAttrs &m) {
     const std::string &command = m["command"];
     if (command == "fullscreen" || command == "minimize") {
         if (window_handler_) window_handler_(command);
+        return true;
+    }
+    if (command == "skip") {
+        SetSkipMode(m.count("mode") ? m["mode"] != "0" : !skip_enabled_);
         return true;
     }
     if (command != "automode") return false;

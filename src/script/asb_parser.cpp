@@ -254,6 +254,11 @@ bool AsbRunner::Call(const std::string &file, const std::string &label) {
         if (event_wait_valid_) {
             if (!WaitActive(frame.wait) && WaitActive(event_wait_))
                 frame.wait = event_wait_;
+            if (event_queue_valid_) {
+                frame.queue = std::move(event_queue_);
+                frame.owns_queue = true;
+                event_queue_valid_ = false;
+            }
             event_wait_valid_ = false;
         }
         callstack_.push_back(std::move(frame));
@@ -264,8 +269,13 @@ bool AsbRunner::Call(const std::string &file, const std::string &label) {
     // a return frame. A real transfer changes the revision before load-time
     // Lua runs, so its re-entrant stack changes are never rolled back here.
     if (push && flow_revision_ == revision && callstack_.size() == depth + 1) {
+        Frame rolled = std::move(callstack_.back());
         callstack_.pop_back();
         event_wait_valid_ = event_wait_was_valid;
+        if (rolled.owns_queue) {
+            event_queue_ = std::move(rolled.queue);
+            event_queue_valid_ = true;
+        }
         if (lua_) lua_->RestoreWait(caller_wait);
     }
     return result;
@@ -297,7 +307,15 @@ bool AsbRunner::Return() {
     pc_pending_ = true;
     ++flow_revision_;
     halted_ = top.halted;
-    if (top.lua) top.lua->RestoreWait(top.wait);
+    if (top.lua) {
+        top.lua->RestoreWait(top.wait);
+        if (top.owns_queue) {
+            // Drop the finished target's leftovers and resume the caller's
+            // preserved click-wait queue.
+            top.lua->TakeQueuedTags();
+            top.lua->RestoreQueuedTags(std::move(top.queue));
+        }
+    }
     return true;
 }
 
@@ -305,6 +323,8 @@ uint64_t AsbRunner::BeginEvent(LuaEngine& lua) {
     if (!loaded_ || event_entry_) return 0;
     event_wait_ = lua.SuspendWait();
     event_wait_valid_ = true;
+    event_queue_ = lua.TakeQueuedTags();
+    event_queue_valid_ = true;
     event_lua_ = &lua;
     event_file_ = current_file_;
     event_pc_ = pc_;
@@ -320,6 +340,8 @@ void AsbRunner::DiscardFlow() {
     debug_skip_target_ = 0;
     event_entry_=0;
     event_wait_valid_=false;
+    event_queue_={};
+    event_queue_valid_=false;
     event_lua_=nullptr;
     ++flow_revision_;
     loaded_=false;
@@ -483,8 +505,12 @@ bool AsbRunner::RestoreFlow(const CheckpointFlow& flow, std::string& error) {
 void AsbRunner::EndEvent(uint64_t token) {
     if (!token || token != event_entry_) return;
     if (flow_revision_ == event_revision_) {
-        // Handler made no control transfer: hand the suspended wait back.
+        // Handler made no control transfer: hand the suspended wait and its
+        // pending queue back (new tags queued by the handler follow the old).
         if (event_wait_valid_ && event_lua_) event_lua_->RestoreWait(event_wait_);
+        if (event_queue_valid_ && event_lua_)
+            event_lua_->PrependQueuedTags(std::move(event_queue_));
+        event_queue_valid_ = false;
     } else if (event_wait_valid_ && event_lua_ && !event_halted_) {
         // The handler transferred control without a call adopting the wait
         // (plain jump to a menu script): the interrupted position becomes a
@@ -498,8 +524,15 @@ void AsbRunner::EndEvent(uint64_t token) {
         // expects dialog_close's [return] to land at the real caller below
         // (adv_title's resume line). Preserving the dead frame would strand
         // that [return] on the [stop] and freeze the runner.
-        callstack_.push_back({event_file_, event_pc_, event_halted_,
-                              event_lua_, event_wait_});
+        Frame frame{event_file_, event_pc_, event_halted_, event_lua_, event_wait_};
+        if (event_queue_valid_) {
+            frame.queue = std::move(event_queue_);
+            frame.owns_queue = true;
+            event_queue_valid_ = false;
+        }
+        callstack_.push_back(std::move(frame));
+    } else {
+        event_queue_valid_ = false;
     }
     // A call-transferred handler already adopted the wait into its frame.
     event_wait_valid_ = false;

@@ -14,6 +14,7 @@
 #include "script/iet_interpreter.h"
 #include "script/lua_engine.h"
 #include "script/preprocess.h"
+#include "render/compositor.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -126,6 +127,27 @@ const char *kCommentScript =
     "[ietAfterLua]\n"
     "[stop]\n";
 
+const char *kMenuQueueScript =
+    "[lua]\n"
+    "if not _qinit then\n"
+    "  _qinit = true\n"
+    "  seen = ''\n"
+    "  e:setTagFilter(function(e, tag, p)\n"
+    "    seen = seen .. tag .. ';'\n"
+    "    return 1\n"
+    "  end)\n"
+    "  function open_menu(e) e:tag{'jump', file='menu.iet', label='top'} end\n"
+    "  e:tag{'setonpush', key='65', handler='calllua', ['function']='open_menu'}\n"
+    "  e:enqueueTag{'pendingtag'}\n"
+    "  e:tag{'@'}\n"
+    "end\n"
+    "[/lua]\n"
+    "[stop]\n";
+
+const char *kMenuQueueMenu =
+    "[menuTag]\n"
+    "[return]\n";
+
 const char *kTextScript =
     "[lua]\n"
     "text_seen = ''\n"
@@ -177,6 +199,8 @@ int main() {
             {"comments.iet", kCommentScript},
             {"positional.iet", kPositionalScript},
             {"text.iet", kTextScript},
+            {"main.iet", kMenuQueueScript},
+            {"menu.iet", kMenuQueueMenu},
         });
         std::ofstream out(pack_path, std::ios::binary | std::ios::trunc);
         out.write(reinterpret_cast<const char *>(bytes.data()), (std::streamsize)bytes.size());
@@ -400,6 +424,42 @@ int main() {
         Check(lua.DoString("assert(text_seen == 'print:正文|lineend|')",
                            "scenario text dispatch"),
               "raw text line becomes print data without the lineend tag");
+    }
+
+    // ---- 8) event jump freezes caller click-wait queue --------------------
+    {
+        artc::Compositor comp;
+        artc::LuaEngine lua;
+        Check(lua.Init(&packs, ini, "android", 1280, 720, &comp), "lua init (menu queue)");
+        artc::AsbRunner runner;
+        runner.SetPackSource(&packs);
+        runner.SetLuaEngine(&lua);
+        lua.SetScriptRunner(&runner);
+        lua.SetJumpHandler([&](const std::string &file, const std::string &label) {
+            runner.Jump(file, label);
+        });
+        lua.SetCallHandler([&](const std::string &file, const std::string &label) {
+            runner.Call(file, label);
+        });
+        Check(runner.Jump("main.iet", ""), "load main menu-queue fixture");
+        Check(lua.IsWaiting(), "scenario click wait starts");
+        Check(lua.HasQueuedTag() && lua.QueuedTagName() == "pendingtag",
+              "scenario pending tag queued");
+        lua.PushKeyDown(65);
+        lua.RunEnterFrame();
+        lua.PushKeyUp(65);
+        Check(runner.CurrentFile() == "menu.iet", "event jump enters menu script");
+        Check(!lua.IsWaiting(), "caller wait suspended while menu runs");
+        Check(!lua.HasQueuedTag(),
+              "caller pending tag frozen while menu script runs");
+        for (int i = 0; i < 6 && runner.Loaded() && !runner.Halted(); ++i)
+            runner.ExecuteLine(lua);
+        Check(runner.CurrentFile() == "main.iet", "menu return restores caller");
+        Check(lua.IsWaiting(), "menu return restores caller click wait");
+        Check(lua.HasQueuedTag() && lua.QueuedTagName() == "pendingtag",
+              "menu return restores caller pending tag");
+        Check(lua.DoString("assert(seen == 'menuTag;', 'seen='..tostring(seen))", "menu queue seen"),
+              "caller pending tag did not run during menu");
     }
 
     fs::remove_all(dir);

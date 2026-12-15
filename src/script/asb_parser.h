@@ -141,6 +141,9 @@ private:
         // Frame pushed by a text .iet macro call ([終端 time=…]): the macro's
         // attribute scope is popped when this frame returns.
         bool macro_scope = false;
+        // Pending tag queue of the interrupted caller, restored on return.
+        LuaEngine::TagQueue queue{};
+        bool owns_queue = false;
     };
     std::vector<Frame> callstack_;
     // True while ExecuteLine runs a line: the cursor still sits on the
@@ -155,6 +158,8 @@ private:
     LuaEngine *event_lua_ = nullptr;
     LuaEngine::WaitState event_wait_{};
     bool event_wait_valid_ = false;
+    LuaEngine::TagQueue event_queue_{};
+    bool event_queue_valid_ = false;
     // Interrupted position recorded at BeginEvent: when the handler transfers
     // control with a plain jump (no call adopts the wait), EndEvent turns it
     // into a single return frame so the target's [return] lands back here.
