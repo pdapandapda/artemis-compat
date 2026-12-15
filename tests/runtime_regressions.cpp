@@ -841,6 +841,33 @@ int main(int argc, char** argv) {
     Check(events.DoString("assert(overs==1)", "different target click"),
           "pressed rollover starts without the previous button cursor");
 
+    // Re-created UI buttons: repeated same-type rollover mode tags must
+    // update (disable then enable), and a touch click on a framework-style
+    // button (separate rollover lyevent) must establish btn_cursor.
+    add_hit_layer("500.6.0", "900");
+    Check(events.DoString(R"(
+        overs6=0; clicks6=0
+        function click6(e,p) clicks6=clicks6+1 end
+        function group6_over(e,p) overs6=overs6+1; btn_cursor=p.com end
+        e:tag{'lyevent', id='500.6.0', type='click', handler='calllua',
+              ['function']='click6', lua='adv_qsave'}
+        e:tag{'lyevent', id='500.6.0', type='rollover', handler='calllua',
+              ['function']='group6_over', com='btn6'}
+        e:tag{'lyevent', id='500.6', type='rollover', mode='disable'}
+        e:tag{'lyevent', id='500.6', type='rollover', mode='enable'}
+        btn_cursor=nil; btn={cursor=nil}
+    )", "repeated lyevent mode setup"), "re-enable repeated rollover registration");
+    events.SetMousePoint(950,50);
+    Check(events.DoString("assert(overs6==1)", "repeated rollover enabled"),
+          "later group rollover enable overrides earlier disable");
+    events.SetMousePoint(50,50);
+    Check(events.DoString("overs6=0; clicks6=0; btn_cursor=nil; btn={cursor=nil}",
+                          "reset separate rollover state"), "reset rollover state");
+    events.ClickAt(950,50); events.RunEnterFrame();
+    Check(events.DoString("assert(overs6==1 and clicks6==1 and btn_cursor=='btn6')",
+                          "separate rollover tap"),
+          "touch click fires the separate rollover lyevent and establishes btn_cursor");
+
     // Drag chain: a draggable layer's drag handler fires on move and its
     // dragout handler fires on release — the save/load screen's thumbnail
     // drag (save_thumb_drag/dragout) relies on dragout to re-enable the

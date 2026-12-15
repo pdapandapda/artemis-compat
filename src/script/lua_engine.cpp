@@ -1623,7 +1623,8 @@ void LuaEngine::DispatchClick(float x, float y, bool allow_fallback) {
     // rollover so the framework can establish its button cursor. HoverMove
     // already delivered it for a hovered button; do not deactivate/reactivate
     // the same framework button a second time before its click handler runs.
-    if (id != hover_id_)
+    if (id != hover_id_) {
+        bool fired_over = false;
         for (const auto &kv : attrs) {   // over (pressed phase)
             if (kv.first != "over" || kv.second.empty()) continue;
             // The new target may belong to another button group. Clear both
@@ -1632,7 +1633,25 @@ void LuaEngine::DispatchClick(float x, float y, bool allow_fallback) {
             DoString("if btn then btn.cursor=nil end; btn_cursor=nil",
                      "clear-stale-button-cursor");
             CallEvent(kv.second, attrs, false);
+            fired_over = true;
         }
+        // Framework buttons keep their hover handler on a separate
+        // type=rollover lyevent (function=btn2_rollover, com=...), not in
+        // the click attrs. A tap without a hovered position must still
+        // establish btn_cursor before the click handler reads it.
+        if (!fired_over) {
+            std::vector<std::pair<std::string, std::string>> roll_attrs;
+            if (FindLayerEvent(id, "rollover", &roll_attrs)) {
+                for (const auto &kv : roll_attrs) {
+                    if (kv.first != "function" || kv.second.empty()) continue;
+                    DoString("if btn then btn.cursor=nil end; btn_cursor=nil",
+                             "clear-stale-button-cursor");
+                    CallEvent(kv.second, roll_attrs, false);
+                    break;
+                }
+            }
+        }
+    }
     // Button dispatch follows the original kernel's two-step model:
     //   * if the ACTIVE button def carries `exec`, run it directly (covers
     //     title / language / save-slot buttons — the lyevent click attr);
