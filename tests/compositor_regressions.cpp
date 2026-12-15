@@ -451,6 +451,24 @@ int main() {
     Check(c.Layers().back().glyphs[1].y>c.Layers().back().glyphs[0].y,
           "explicit newline overrides automatic line-break rules");
     c.DeleteLayer("2");
+    Check(c.SetText("2","AAAAAA",10,0xffffff,30,{{"align","center"}}),
+          "layout centered single-line label slightly wider than its rect");
+    {
+        const auto& fit=c.Layers().back();
+        Check(fit.glyphs.size()==6 && fit.w<=30.01f,
+              "centered single-line label condenses into the declared width");
+        Check(fit.glyphs.size()==6 &&
+                  fit.glyphs[1].y==fit.glyphs[0].y &&
+                  fit.glyphs[5].x+fit.glyphs[5].w<=30.01f &&
+                  fit.glyphs[5].x>fit.glyphs[4].x,
+              "condensed label keeps one line inside its rect without overlap");
+    }
+    c.DeleteLayer("2");
+    Check(c.SetText("2","AAAAAAAAAA",10,0xffffff,30,{{"align","center"}}),
+          "layout centered single-line label far wider than its rect");
+    Check(c.Layers().back().glyphs[5].y>c.Layers().back().glyphs[0].y,
+          "much wider centered text still wraps instead of over-condensing");
+    c.DeleteLayer("2");
     // [glyph homing=1] — the click-wait glyph layer parks at the end-of-text
     // pen and follows it onto the last line as the page grows.
     const auto find_layer=[&](const std::string& id)->const artc::Layer* {

@@ -1659,6 +1659,22 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
             if(indent_pairs[i]==cp){*close=indent_pairs[i+1];return true;}
         return false;
     };
+    // A centered single-line label whose natural width slightly exceeds its
+    // declared rect (e.g. save-slot dates: width=125 at size=24 for
+    // "2026/12/16 05:12" = ~159px) is condensed horizontally to fit instead
+    // of wrapping onto a second line that spills out of the parent UI box.
+    // Longer text keeps normal wrapping.
+    const bool centered_single_line =
+        align == "center" && ruby_groups.empty() &&
+        std::none_of(cps.begin(), cps.end(), [](uint32_t cp) {
+            return cp == '\n' || cp == '\r';
+        });
+    long long unwrapped_total = 0;
+    for (int a : advances) unwrapped_total += a;
+    const bool condense_fit =
+        centered_single_line && wrapWidth > 0 &&
+        unwrapped_total > wrapWidth && unwrapped_total <= wrapWidth * 1.5f;
+
     int pen = 0, line = 0, indent_x = 0;
     int chars_in_line = 0;
     std::vector<std::pair<uint32_t,int>> indent_stack; // {expected close, prior indent}
@@ -1674,7 +1690,8 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
                (IsProhibitHead(cps[units[end].first]) && !(hung && HangPunctuation(cps[units[end].first]))))) {
             width+=units[end].width;++end;
         }
-        if(pen>0 && wrapWidth>0 && pen+width>wrapWidth && !(hung && HangPunctuation(cps[k]))) {
+        if(!condense_fit && pen>0 && wrapWidth>0 && pen+width>wrapWidth &&
+           !(hung && HangPunctuation(cps[k]))) {
             pen=indent_x;++line;line_w.push_back(0);chars_in_line=0;
         }
         for(;u<end;++u) {
@@ -1711,9 +1728,16 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
         }
     }
     const int n_lines = static_cast<int>(line_w.size());
+    const int fit_content_w =
+        condense_fit ? static_cast<int>(std::ceil(wrapWidth)) : 0;
+    const float fit_scale =
+        condense_fit ? static_cast<float>(fit_content_w) /
+                           static_cast<float>(std::max(1, line_w.front()))
+                     : 1.0f;
     int tex_w = 0;
     for (int w : line_w) tex_w = w > tex_w ? w : tex_w;
-    if (wrapWidth > 0) tex_w = std::max(tex_w, static_cast<int>(std::ceil(wrapWidth)));
+    if (condense_fit) tex_w = fit_content_w;
+    else if (wrapWidth > 0) tex_w = std::max(tex_w, static_cast<int>(std::ceil(wrapWidth)));
     tex_w += outline * 2;
     if (tex_w <= 0 || tex_w > 4096) {
         Log(kLogWarn, "SetText: degenerate width " + std::to_string(tex_w));
@@ -1735,9 +1759,11 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
     // final line, including that line's alignment shift (matching the glyph
     // placement below). A trailing newline parks the pen on the fresh line.
     const int end_free = tex_w - 2 * outline - line_w[line];
-    const float pen_x = static_cast<float>(pen) +
-        (align == "center" ? end_free / 2.0f
-                           : (align == "right" ? static_cast<float>(end_free) : 0.0f));
+    const float pen_x = condense_fit
+        ? static_cast<float>(pen) * fit_scale
+        : static_cast<float>(pen) +
+          (align == "center" ? end_free / 2.0f
+                             : (align == "right" ? static_cast<float>(end_free) : 0.0f));
     const float pen_y = static_cast<float>(line * line_h);
 
     // Each glyph occupies its own padded atlas cell. Overlapping outlines
@@ -1764,9 +1790,15 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
             g.order=k;
             for(const auto& r:ruby_groups) if(k>=r.glyph_first && k<r.glyph_last) g.order=r.first;
             const float glyph_baseline=k<base_count ? baseline : outline+number("spacetop",0)+ascent*ruby_scale;
-            g.x=lx[k]+cell->xoff+shift;
+            if (condense_fit) {
+                g.x = lx[k] * fit_scale + cell->xoff * fit_scale;
+                g.w = cell->w * fit_scale;
+            } else {
+                g.x = lx[k] + cell->xoff + shift;
+                g.w = cell->w;
+            }
             g.y=glyph_baseline+ly[k]*line_h+cell->yoff-outline;
-            g.w=cell->w; g.h=cell->h;
+            g.h=cell->h;
             g.u0=cell->u0; g.v0=cell->v0; g.u1=cell->u1; g.v1=cell->v1;
             positioned.push_back(g);
             cells.push_back(cell);
