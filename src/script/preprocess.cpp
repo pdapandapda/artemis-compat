@@ -1,4 +1,5 @@
 #include "script/preprocess.h"
+#include "util/encoding.h"
 
 #include <cctype>
 #include <cstdlib>
@@ -29,18 +30,26 @@ std::vector<Segment> SplitLineSegments(const std::string &line) {
     while (i < line.size()) {
         if (line[i] != '[') {
             size_t start = i;
-            while (i < line.size() && line[i] != '[') ++i;
+            while (i < line.size()) {
+                if (line[i] == '[') break;
+                i += ScriptCharLen(line, i);
+            }
             segments.push_back({false, line.substr(start, i - start)});
             continue;
         }
         size_t depth = 0, j = i;
         bool in_quote = false;
-        for (; j < line.size(); ++j) {
+        while (j < line.size()) {
             const char c = line[j];
-            if (in_quote) { if (c == '"') in_quote = false; continue; }
-            if (c == '"') { in_quote = true; continue; }
+            if (in_quote) {
+                if (c == '"') in_quote = false;
+                j += ScriptCharLen(line, j);
+                continue;
+            }
+            if (c == '"') { in_quote = true; j += ScriptCharLen(line, j); continue; }
             if (c == '[') ++depth;
             if (c == ']') { --depth; if (depth == 0) break; }
+            j += ScriptCharLen(line, j);
         }
         if (j >= line.size()) break;
         segments.push_back({true, line.substr(i + 1, j - i - 1)});
@@ -269,7 +278,7 @@ struct Preprocessor {
             return raw;
         auto uncommented = StripBlockComments(raw);
         const std::string &clean = uncommented.first;
-        if (clean.find('[') != std::string::npos) {
+        if (FindScriptChar(clean, '[') != std::string::npos) {
             for (const Segment &seg : SplitLineSegments(clean))
                 if (seg.is_tag && Trim(seg.text) == "lua") { in_lua = true; return Trim(clean); }
         }
@@ -290,7 +299,7 @@ struct Preprocessor {
         const bool head_is_text = !(out[0] == '[' || out[0] == '@');
         auto end_is_text = [](const std::string &s) {
             if (s.empty()) return false;
-            const char c = s.back();
+            const char c = LastScriptChar(s);
             return c != ']' && c != '@';
         };
         if (end_is_text(out) && !scp_rules.empty()) ApplyScpRules(&out);
@@ -361,6 +370,7 @@ void InstallTagIniFromText(const std::string &content) {
 void ClearTagIni() { g_tag_ini.reset(); }
 
 std::string PreprocessScript(const std::string &content) {
+    ScriptEncodingGuard encoding_guard(content);
     Preprocessor pp;
     std::string out;
     out.reserve(content.size());

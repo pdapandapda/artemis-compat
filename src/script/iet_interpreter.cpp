@@ -94,18 +94,24 @@ bool IetRunner::Run(const std::string &path) {
 }
 
 void IetRunner::ExecBrackets(const std::string &line) {
+    ScriptEncodingGuard encoding_guard(line);
     // a line may hold several [ ... ] groups; scan them in order
     size_t i = 0;
     while (i < line.size() && !stopped_) {
-        if (line[i] != '[') { ++i; continue; }
+        if (line[i] != '[') { i += ScriptCharLen(line, i); continue; }
         size_t depth = 0, j = i;
         bool in_quote = false;
-        for (; j < line.size(); ++j) {
+        while (j < line.size()) {
             char c = line[j];
-            if (in_quote) { if (c == '"') in_quote = false; continue; }
-            if (c == '"') { in_quote = true; continue; }
+            if (in_quote) {
+                if (c == '"') in_quote = false;
+                j += ScriptCharLen(line, j);
+                continue;
+            }
+            if (c == '"') { in_quote = true; j += ScriptCharLen(line, j); continue; }
             if (c == '[') ++depth;
             if (c == ']') { --depth; if (depth == 0) break; }
+            j += ScriptCharLen(line, j);
         }
         if (j >= line.size()) break;
         ExecBracket(line.substr(i + 1, j - i - 1));

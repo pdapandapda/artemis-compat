@@ -120,6 +120,16 @@ int main() {
     Check(atlas.Misses() == m0 + 6, "post-invalidate lookup is a miss");
     Check(!atlas.WasReset(), "manual invalidate is not an eviction");
 
+    // ---- font identity is part of the key --------------------------------
+    // Two active faces may contain the same glyph index with different
+    // outlines; cells must not be shared across fonts.
+    const auto *font1 = atlas.Lookup(&info, {glyph_a, s32, 0, 0xffffff, 0, 1});
+    const auto *font2 = atlas.Lookup(&info, {glyph_a, s32, 0, 0xffffff, 0, 2});
+    Check(font1 && font2 && font1 != font2, "same glyph in two fonts gets distinct cells");
+    Check(atlas.Lookup(&info, {glyph_a, s32, 0, 0xffffff, 0, 1}) == font1,
+          "font keyed lookup hits its own cell");
+    Check(atlas.Misses() == m0 + 8, "font variants both miss");
+
     if (g_failures == 0) std::cout << "glyph_atlas_regressions: ok\n";
     return g_failures == 0 ? 0 : 1;
 }

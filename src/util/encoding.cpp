@@ -166,4 +166,48 @@ bool DecodeToUtf8(const std::string &bytes, const std::string &charset, std::str
     return false;
 }
 
+namespace {
+thread_local bool t_script_cp932 = false;
+}
+
+ScriptEncodingGuard::ScriptEncodingGuard(const std::string &sample) {
+    previous_ = t_script_cp932;
+    const std::string cs = Lower(TextCharset());
+    if (cs.empty() || cs == "utf-8" || cs == "utf8" || cs == "unicode")
+        t_script_cp932 = !IsValidUtf8(sample);
+    else
+        t_script_cp932 = true;
+}
+
+ScriptEncodingGuard::~ScriptEncodingGuard() { t_script_cp932 = previous_; }
+
+size_t ScriptCharLen(const std::string &s, size_t i) {
+    if (!t_script_cp932 || i >= s.size()) return 1;
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    const bool lead = (c >= 0x81 && c <= 0x9F) || (c >= 0xE0 && c <= 0xFC);
+    if (lead && i + 1 < s.size()) {
+        const unsigned char t = static_cast<unsigned char>(s[i + 1]);
+        if ((t >= 0x40 && t <= 0x7E) || (t >= 0x80 && t <= 0xFC)) return 2;
+    }
+    return 1;
+}
+
+size_t FindScriptChar(const std::string &s, char ch, size_t from) {
+    for (size_t i = from; i < s.size();) {
+        if (s[i] == ch) return i;
+        i += ScriptCharLen(s, i);
+    }
+    return std::string::npos;
+}
+
+char LastScriptChar(const std::string &s) {
+    if (s.empty()) return 0;
+    size_t i = 0, last = 0;
+    while (i < s.size()) {
+        last = i;
+        i += ScriptCharLen(s, i);
+    }
+    return s[last];
+}
+
 } // namespace artc

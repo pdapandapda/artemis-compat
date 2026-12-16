@@ -359,6 +359,44 @@ int main() {
               "trailing inline lineend tag splits from scenario text");
     }
 
+    // ---- 1b) CP932 trail bytes never split bracket syntax ------------------
+    // CP932 double-byte characters can carry ASCII punctuation as their trail
+    // byte (ー = 0x81 0x5B '['; ゾ = 0x83 0x5D ']'). Brackets inside these
+    // pairs are ordinary text, not tag delimiters.
+    {
+        std::string raw;
+        Check(artc::Utf8ToShiftJis(
+                  "[name セイントフェアリー fem_fai_00003]\n"
+                  "[終端 time=\"1000\"]\n",
+                  raw), "encode CP932 bracket fixture");
+        std::string term, name;
+        Check(artc::Utf8ToShiftJis("終端", term) && artc::Utf8ToShiftJis("セイントフェアリー", name),
+              "encode CP932 reference tokens");
+        artc::AsbScript parsed;
+        Check(artc::ParseIetScript(artc::PreprocessScript(raw), &parsed) &&
+                  parsed.lines.size() == 2,
+              "CP932 tag lines stay tags");
+        if (parsed.lines.size() == 2) {
+            Check(parsed.lines[0].command == "name" && parsed.lines[0].attrs.size() == 2 &&
+                      parsed.lines[0].attrs[0].second == name &&
+                      parsed.lines[1].command == term && parsed.lines[1].command != "\x01TEXT",
+                  "CP932 trail '[' inside tag name and attrs does not become text");
+        }
+    }
+    {
+        // A scenario text line ending in a CP932 character whose trail byte is
+        // ']' must still get the auto-inserted lineend tag.
+        std::string raw, lineend;
+        Check(artc::Utf8ToShiftJis(
+                  "[&autoinsert target=\"lineend\" command=\"[行末]\"]\nゾ\n", raw),
+              "encode CP932 autoinsert fixture");
+        Check(artc::Utf8ToShiftJis("行末", lineend), "encode CP932 lineend token");
+        const std::string out = artc::PreprocessScript(raw);
+        Check(out.size() >= lineend.size() + 3 &&
+                  out.compare(out.size() - lineend.size() - 2, lineend.size(), lineend) == 0,
+              "line ending with CP932 trail ']' still appends lineend");
+    }
+
     // ---- 2) linear path (IetRunner) ----------------------------------------
     std::vector<std::string> linear_steps;
     {

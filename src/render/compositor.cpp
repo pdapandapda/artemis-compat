@@ -1466,21 +1466,30 @@ bool Compositor::LoadFont(const std::string &file) {
         return false;
     }
     if (font_ready_ && actual == font_path_) return true;
-    auto *info = new stbtt_fontinfo;
-    const int offset = stbtt_GetFontOffsetForIndex(data.data(), 0);
-    if (offset < 0 || !stbtt_InitFont(info, data.data(), offset)) {
-        Log(kLogError, "font init failed: " + actual);
-        delete info;
-        return false;
+    auto cached = fonts_info_.find(actual);
+    if (cached == fonts_info_.end()) {
+        fonts_data_[actual] = std::move(data);
+        auto *info = new stbtt_fontinfo;
+        const int offset = stbtt_GetFontOffsetForIndex(fonts_data_[actual].data(), 0);
+        if (offset < 0 || !stbtt_InitFont(info, fonts_data_[actual].data(), offset)) {
+            Log(kLogError, "font init failed: " + actual);
+            delete info;
+            fonts_data_.erase(actual);
+            return false;
+        }
+        fonts_info_[actual] = info;
+        fonts_id_[actual] = next_font_id_++;
+        Log(kLogInfo, "font loaded: " + actual + " (" +
+                          std::to_string(fonts_data_[actual].size()) + " B)");
+        cached = fonts_info_.find(actual);
     }
-    delete static_cast<stbtt_fontinfo *>(font_info_);
-    font_data_ = std::move(data);
+    // Keep previously rasterized layers intact: they stay on their own
+    // atlas cells keyed by their font id. Switching the active face only
+    // changes which font subsequent SetText calls rasterize with.
     font_path_ = actual;
-    font_info_ = info;
+    font_info_ = cached->second;
+    font_id_ = fonts_id_[actual];
     font_ready_ = true;
-    // Glyph indices belong to the previous face — cached cells are stale.
-    DropGlyphGl();
-    Log(kLogInfo, "font loaded: " + actual + " (" + std::to_string(font_data_.size()) + " B)");
     return true;
 }
 
@@ -1791,8 +1800,9 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
         for (size_t k = 0; k < glyphs.size(); ++k) {
             if (lx[k] < 0) continue;
             const float gs = k < base_count ? scale : ruby_scale;
-            const auto *cell = glyph_atlas_.Lookup(
-                info, {glyphs[k], gs, outline, color, outline_color});
+            GlyphAtlas::Key key{glyphs[k], gs, outline, color, outline_color};
+            key.font = font_id_;
+            const auto *cell = glyph_atlas_.Lookup(info, key);
             if (!cell) return false; // degenerate cell (legacy failure)
             if (glyph_atlas_.WasReset()) { evicted = true; break; }
             const int free_width=tex_w-2*outline-line_w[ly[k]];
@@ -1849,6 +1859,7 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
             l.content_y = number("top", 0);
             l.text_pen_x = pen_x;
             l.text_pen_y = pen_y;
+            l.text_font = font_path_;
             save_style(l);
             Log(kLogInfo, "SetText: replaced " + id + " " +
                               std::to_string(tex_w) + "x" + std::to_string(tex_h) +
@@ -1866,6 +1877,7 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
     l.content_y = number("top", 0);
     l.text_pen_x = pen_x;
     l.text_pen_y = pen_y;
+    l.text_font = font_path_;
     save_style(l);
     l.z = 100; // above scene layers
     InvalidateLayerIndex();
@@ -1984,10 +1996,14 @@ void Compositor::ReleaseGl() {
 
 void Compositor::Shutdown() {
     ReleaseGl();
-    delete static_cast<stbtt_fontinfo *>(font_info_);
+    for (auto &kv : fonts_info_) delete static_cast<stbtt_fontinfo *>(kv.second);
+    fonts_info_.clear();
+    fonts_data_.clear();
+    fonts_id_.clear();
+    next_font_id_ = 1;
     font_info_ = nullptr;
-    font_data_.clear();
     font_path_.clear();
+    font_id_ = 0;
     font_ready_ = false;
     present_cb_ = nullptr;
 }
@@ -2849,7 +2865,7 @@ bool Compositor::CaptureScene(std::vector<SavedCommand>& output, std::string& er
             if (font_path_.empty()) return CheckpointError(error, "text layer has no font source");
             SavedCommand font{"font", layer.text_style};
             font.attrs["id"] = layer.id;
-            font.attrs["face"] = font_path_;
+            font.attrs["face"] = layer.text_font.empty() ? font_path_ : layer.text_font;
             font.attrs["size"] = CheckpointFloat(layer.text_size);
             font.attrs["color"] = std::to_string(layer.text_color);
             next.push_back(std::move(font));

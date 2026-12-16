@@ -84,6 +84,9 @@ struct Layer {
     float text_wrap_width = 0;
     std::map<std::string, std::string> text_style;
     std::vector<TextRuby> text_ruby;
+    // Face used when this layer's glyphs were rasterized; lets multiple
+    // fonts coexist in the glyph cache and keeps checkpoint restore exact.
+    std::string text_font;
 };
 
 class Compositor {
@@ -487,11 +490,18 @@ private:
     std::function<void()> present_cb_;
     std::set<std::string> dumped_;   // one-shot rect dump
 
-    // font state (stbtt_fontinfo is heap-pimpl'd to keep this header lean)
-    std::vector<uint8_t> font_data_;
-    std::string font_path_;
-    void *font_info_ = nullptr;
+    // font state (stbtt_fontinfo is heap-pimpl'd to keep this header lean).
+    // Several faces may be live at once (e.g. a UI notification font vs the
+    // dialogue font): glyph cells are keyed by font_id_ so switching the
+    // active face never invalidates other layers' rasterized text.
+    std::string font_path_;      // currently active face
+    void *font_info_ = nullptr;  // active stbtt_fontinfo
+    int font_id_ = 0;            // stable id of the active face for the atlas
     bool font_ready_ = false;
+    std::map<std::string, std::vector<uint8_t>> fonts_data_;
+    std::map<std::string, void *> fonts_info_;
+    std::map<std::string, int> fonts_id_;
+    int next_font_id_ = 1;
 
     // persistent glyph cache (see glyph_atlas.h): rasterized cells survive
     // SetText calls; the compositor owns page textures + upload generations.

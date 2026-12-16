@@ -30,7 +30,11 @@ public:
         int outline = 0;           // outline radius in pixels
         uint32_t color = 0;        // fill 0xRRGGBB
         uint32_t outline_color = 0;
+        // Loaded font identity in the compositor. Two faces can share glyph
+        // indices, so cells must never be reused across fonts.
+        int font = 0;
         bool operator<(const Key &o) const {
+            if (font != o.font) return font < o.font;
             if (glyph != o.glyph) return glyph < o.glyph;
             if (scale != o.scale) return scale < o.scale;
             if (outline != o.outline) return outline < o.outline;

@@ -2241,5 +2241,42 @@ int main(int argc, char** argv) {
         std::filesystem::remove_all(slot_dir);
     }
     Check(e3_private_pass,"Pass private nonloop fades exactly 20 frames once, without finishing globals or loops");
+
+    // ---- exit tag flushes game system settings ---------------------------
+    // Quit confirmation's "don't ask again" checkbox changes sys.conf in Lua
+    // and jumps straight to [exit] without calling syssave(); exit itself
+    // must run system_save() and persist system.dat so the choice survives.
+    {
+        const auto exit_dir = std::filesystem::temp_directory_path() /
+            ("artemis-exit-save-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::filesystem::create_directories(exit_dir);
+        {
+            artc::PackManager empty_packs;
+            artc::LuaEngine exiting;
+            exiting.SetSaveDir(exit_dir.string());
+            Check(exiting.Init(&empty_packs, artc::Ini{}, "android", 32, 32, nullptr),
+                  "initialize exit-save engine");
+            Check(exiting.DoString(
+                      "exit_requested_value='before'\n"
+                      "function system_save()\n"
+                      "  e:tag{'var', name='g.lua.sys', data='exit-setting'}\n"
+                      "end\n",
+                      "exit-save fixture"), "install exit-save hook");
+            Check(exiting.DispatchTag("exit", {}), "dispatch exit tag");
+            Check(exiting.ConsumeExitRequest(), "exit tag requests exit");
+        }
+        {
+            artc::PackManager empty_packs;
+            artc::LuaEngine reloaded;
+            reloaded.SetSaveDir(exit_dir.string());
+            Check(reloaded.Init(&empty_packs, artc::Ini{}, "android", 32, 32, nullptr),
+                  "reinitialize exit-save engine");
+            Check(reloaded.DoString("assert(e:var('g.lua.sys') == 'exit-setting')",
+                                    "exit save value"),
+                  "exit runs system_save and persists system.dat");
+        }
+        std::filesystem::remove_all(exit_dir);
+    }
+
     std::cout << "audio channels and wait regressions passed\n";
 }

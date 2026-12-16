@@ -817,6 +817,7 @@ void ParseIetBracket(const std::string &inner, AsbLine *out) {
 } // namespace
 
 bool ParseIetScript(const std::string &text, AsbScript *out) {
+    ScriptEncodingGuard encoding_guard(text);
     out->lines.clear();
     out->labels.clear();
 
@@ -888,18 +889,20 @@ bool ParseIetScript(const std::string &text, AsbScript *out) {
         if (s.empty() || s[0] != '[') return false;
         size_t depth = 0;
         bool quoted = false;
-        for (size_t k = 0; k < s.size(); ++k) {
+        for (size_t k = 0; k < s.size();) {
             const char c = s[k];
             if (quoted) {
                 if (c == '"') quoted = false;
                 else if (c == ']' && k + 1 == s.size()) {
                     --depth; if (depth == 0) return true;
                 }
+                k += ScriptCharLen(s, k);
                 continue;
             }
-            if (c == '"') { quoted = true; continue; }
+            if (c == '"') { quoted = true; k += ScriptCharLen(s, k); continue; }
             if (c == '[') ++depth;
             else if (c == ']') { --depth; if (depth == 0) return true; }
+            k += ScriptCharLen(s, k);
         }
         return false;
     };
@@ -910,18 +913,20 @@ bool ParseIetScript(const std::string &text, AsbScript *out) {
         while (j < expr.size() && expr[j] == '[') {
             size_t depth = 0, k = j;
             bool in_quote = false;
-            for (; k < expr.size(); ++k) {
+            while (k < expr.size()) {
                 const char c = expr[k];
                 if (in_quote) {
                     if (c == '"') in_quote = false;
                     else if (c == ']' && k + 1 == expr.size()) {
                         --depth; if (depth == 0) { ++k; break; }
                     }
+                    k += ScriptCharLen(expr, k);
                     continue;
                 }
-                if (c == '"') { in_quote = true; continue; }
+                if (c == '"') { in_quote = true; k += ScriptCharLen(expr, k); continue; }
                 if (c == '[') ++depth;
                 else if (c == ']') { --depth; if (depth == 0) { ++k; break; } }
+                k += ScriptCharLen(expr, k);
             }
             if (depth != 0) { balanced = false; break; }
             groups.push_back(expr.substr(j + 1, k - j - 2));
@@ -964,18 +969,20 @@ bool ParseIetScript(const std::string &text, AsbScript *out) {
         while (j < expr.size() && expr[j] == '[') {
             size_t depth = 0, k = j;
             bool in_quote = false;
-            for (; k < expr.size(); ++k) {
+            while (k < expr.size()) {
                 const char c = expr[k];
                 if (in_quote) {
                     if (c == '"') in_quote = false;
                     else if (c == ']' && k + 1 == expr.size()) {
                         --depth; if (depth == 0) { ++k; break; }
                     }
+                    k += ScriptCharLen(expr, k);
                     continue;
                 }
-                if (c == '"') { in_quote = true; continue; }
+                if (c == '"') { in_quote = true; k += ScriptCharLen(expr, k); continue; }
                 if (c == '[') ++depth;
                 else if (c == ']') { --depth; if (depth == 0) { ++k; break; } }
+                k += ScriptCharLen(expr, k);
             }
             if (depth != 0) return false;
             any = true;
@@ -1068,7 +1075,7 @@ bool ParseIetScript(const std::string &text, AsbScript *out) {
             // branches with `[ui_return]\t// uiに戻る` — treating that as
             // scenario text silently drops the tag).
             if (!first_bracket_closed(trimmed) &&
-                trimmed.find(']') == std::string::npos) {
+                FindScriptChar(trimmed, ']') == std::string::npos) {
                 collecting_bracket = true;
                 pending_bracket = trimmed;
                 continue;
@@ -1082,8 +1089,8 @@ bool ParseIetScript(const std::string &text, AsbScript *out) {
         // scenario-text classification.
         bool split_trailing = false;
         if (trimmed.front() != '[') {
-            for (size_t p = trimmed.find('['); p != std::string::npos;
-                 p = trimmed.find('[', p + 1)) {
+            for (size_t p = FindScriptChar(trimmed, '['); p != std::string::npos;
+                 p = FindScriptChar(trimmed, '[', p + 1)) {
                 if (!bracket_only_ok(trimmed.substr(p))) continue;
                 std::string prefix = trimmed.substr(0, p);
                 while (!prefix.empty() &&

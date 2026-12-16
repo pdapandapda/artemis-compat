@@ -30,4 +30,28 @@ const std::string &TextCharset();
 // passes through; otherwise CP932 is decoded; undecodable bytes are kept.
 bool DecodeTextToUtf8(const std::string &in, std::string &out);
 
+
+// CP932-aware byte scanning for .iet/.txt parsers. Script sources stay raw
+// CP932 when a title has no system.ini CHARSET; CP932 trail bytes can be
+// ASCII syntax characters such as '[' (e.g. ー = 0x81 0x5B) or ']' / '\\'.
+// Scanners treat a CP932 double-byte pair as one opaque character so they
+// never mistake a trail byte for a bracket. UTF-8 sources must not use the
+// CP932 pair table (a trailing UTF-8 byte can lie in the CP932 lead range),
+// so each parse/preprocess entry installs a ScriptEncodingGuard that selects
+// CP932 only for declared Shift_JIS or non-UTF-8 script bytes.
+class ScriptEncodingGuard {
+public:
+    explicit ScriptEncodingGuard(const std::string &sample);
+    ~ScriptEncodingGuard();
+    ScriptEncodingGuard(const ScriptEncodingGuard &) = delete;
+    ScriptEncodingGuard &operator=(const ScriptEncodingGuard &) = delete;
+private:
+    bool previous_;
+};
+size_t ScriptCharLen(const std::string &s, size_t i);
+// Next occurrence of `ch` at a character boundary (not inside a CP932 pair).
+size_t FindScriptChar(const std::string &s, char ch, size_t from = 0);
+// Lead byte of the final character (for "does this line end with ']'?").
+char LastScriptChar(const std::string &s);
+
 } // namespace artc

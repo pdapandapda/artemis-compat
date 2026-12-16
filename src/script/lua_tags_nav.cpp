@@ -160,7 +160,20 @@ bool LuaEngine::TagReset(const std::string &tag, TagAttrs &m) {
 
 // [exit] — title exit dialog YES → sv.go_exit → ui.asb *go_exit → engine
 // terminates the process (host loop + Android activity finish).
+//
+// The quit-confirmation dialog updates sys.conf in Lua (e.g. the
+// "don't ask again" checkbox sets sys.conf.dlogexit) but its exit branch
+// jumps straight to [exit] without calling the framework's syssave().
+// Flush the game's system serialization and the variable bank first so
+// those settings survive the next launch, matching an orderly shutdown.
 bool LuaEngine::TagExit(const std::string &tag, TagAttrs &m) {
+    if (L_ && !save_dir_.empty()) {
+        lua_getglobal(L_, "system_save");
+        const bool has_save = lua_isfunction(L_, -1) != 0;
+        lua_pop(L_, 1);
+        if (has_save) CallGlobalInternal("system_save", true);
+        SaveSystemData();
+    }
     RequestExit();
     return true;
 }
