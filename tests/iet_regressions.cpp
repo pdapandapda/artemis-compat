@@ -15,6 +15,7 @@
 #include "script/lua_engine.h"
 #include "script/preprocess.h"
 #include "render/compositor.h"
+#include "util/encoding.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -222,8 +223,25 @@ int main() {
     fs::create_directories(dir);
     const std::string pack_path = (dir / "root.pfs").string();
     {
+        std::string sjis_iet, sjis_inc;
+        Check(artc::Utf8ToShiftJis(
+                  "[lua]\n"
+                  "e:include('sjis_inc.lua')\n"
+                  "assert(sjis_inc_value == '日本語インクルード')\n"
+                  "assert(sjis_inc_fn() == '関数')\n"
+                  "sjis_iet_value = '日本語シーン'\n"
+                  "e:tag{'var', name='t.sjis_iet', data=sjis_iet_value}\n"
+                  "[/lua]\n"
+                  "[stop]\n",
+                  sjis_iet), "encode sjis iet fixture");
+        Check(artc::Utf8ToShiftJis(
+                  "sjis_inc_value = '日本語インクルード'\n"
+                  "function sjis_inc_fn() return '関数' end\n",
+                  sjis_inc), "encode sjis lua include fixture");
         std::vector<uint8_t> bytes = BuildPack({
             {"system.ini", "[ANDROID]\nWIDTH=1280\nHEIGHT=720\n"},
+            {"sjis.iet", sjis_iet},
+            {"sjis_inc.lua", sjis_inc},
             {"system/first.iet", kLinearScript},
             {"linear.iet", kLinearScript},
             {"comments.iet", kCommentScript},
@@ -494,6 +512,34 @@ int main() {
         Check(lua.DoString("assert(text_seen == 'print:正文|lineend|')",
                            "scenario text dispatch"),
               "raw text line becomes print data without the lineend tag");
+    }
+
+    // ---- 7a) CP932/Shift_JIS sources run raw with no system.ini CHARSET ----
+    // akunoonnakanbu ships CP932 .iet and .lua files with no CHARSET key.
+    // Script sources must stay byte-exact (decoding them to UTF-8 breaks
+    // Lua literals when a CP932 trail byte is 0x5C); e:include and script
+    // literals run as written. Display text is converted later at print.
+    for (bool linear : {true, false}) {
+        artc::LuaEngine lua;
+        Check(lua.Init(&packs, ini, "android", 1280, 720), "lua init (sjis raw)");
+        if (linear) {
+            artc::IetRunner iet(&packs, &lua);
+            Check(iet.Run("sjis.iet"), "linear CP932 script fixture");
+        } else {
+            artc::AsbRunner runner;
+            runner.SetPackSource(&packs);
+            runner.SetLuaEngine(&lua);
+            Check(runner.Jump("sjis.iet", ""), "load CP932 script fixture");
+            for (int i = 0; i < 60 && runner.Loaded() && !runner.Halted(); ++i)
+                runner.ExecuteLine(lua);
+            Check(runner.Halted(), "CP932 fixture reaches [stop]");
+        }
+        // Script-level values stay CP932 bytes (byte-consistent with Lua
+        // string comparisons); only display text is normalized at print.
+        Check(lua.DoString("assert(e:var('t.sjis_iet') == sjis_iet_value)",
+                           "sjis iet string"),
+              linear ? "linear path keeps CP932 sources untouched and runnable"
+                     : "asb path keeps CP932 sources untouched and runnable");
     }
 
     // ---- 7b) framework tag handlers win over same-named macros ------------

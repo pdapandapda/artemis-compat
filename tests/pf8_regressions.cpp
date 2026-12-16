@@ -186,6 +186,15 @@ void TestDecodeToUtf8() {
     Check(artc::DecodeToUtf8(cp932, "shift_jis", back) && back == utf8, "shift_jis decode");
     Check(artc::DecodeToUtf8(utf8, "utf-8", back) && back == utf8, "utf-8 passthrough");
     Check(artc::DecodeToUtf8(utf8, "", back) && back == utf8, "empty charset passthrough");
+    // Display text normalization: valid UTF-8 passes through, raw CP932
+    // (CP932 titles with no declared CHARSET) decodes to UTF-8.
+    Check(artc::DecodeTextToUtf8(utf8, back) && back == utf8,
+          "display text keeps valid UTF-8");
+    Check(artc::DecodeTextToUtf8(cp932, back) && back == utf8,
+          "display text decodes raw CP932");
+    const std::string plain = "ASCII message";
+    Check(artc::DecodeTextToUtf8(plain, back) && back == plain,
+          "display text keeps ASCII");
 }
 
 void TestPackChainGap() {

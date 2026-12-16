@@ -132,6 +132,27 @@ std::string Lower(std::string s) {
 void SetTextCharset(const std::string &charset) { g_text_charset = charset; }
 const std::string &TextCharset() { return g_text_charset; }
 
+namespace {
+bool IsValidUtf8(const std::string &in) {
+    size_t i = 0;
+    while (i < in.size()) {
+        uint32_t cp = 0;
+        if (!ReadUtf8(in, i, cp)) return false;
+    }
+    return true;
+}
+} // namespace
+
+bool DecodeTextToUtf8(const std::string &in, std::string &out) {
+    if (IsValidUtf8(in)) {
+        out = in;
+        return true;
+    }
+    if (ShiftJisToUtf8(in, out)) return true;
+    out = in;
+    return false;
+}
+
 bool DecodeToUtf8(const std::string &bytes, const std::string &charset, std::string &out) {
     const std::string cs = Lower(charset);
     if (cs.empty() || cs == "utf-8" || cs == "utf8" || cs == "unicode") {

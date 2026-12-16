@@ -23,4 +23,11 @@ bool DecodeToUtf8(const std::string &bytes, const std::string &charset,
 void SetTextCharset(const std::string &charset);
 const std::string &TextCharset();
 
+// Decode one piece of display text to UTF-8. Script sources and runtime
+// values may stay CP932 bytes when a title ships Shift_JIS Lua/iet files
+// without a system.ini CHARSET (decoding the source itself would corrupt
+// CP932 trail bytes such as 0x5C inside Lua string literals). Valid UTF-8
+// passes through; otherwise CP932 is decoded; undecodable bytes are kept.
+bool DecodeTextToUtf8(const std::string &in, std::string &out);
+
 } // namespace artc

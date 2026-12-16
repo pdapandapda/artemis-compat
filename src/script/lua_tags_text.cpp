@@ -11,6 +11,7 @@
 #include "render/compositor.h"
 #include "script/dialog_request.h"
 #include "log/logger.h"
+#include "util/encoding.h"
 #include <cctype>
 #include <cstdlib>
 #include <string>
@@ -198,7 +199,11 @@ bool LuaEngine::TagRuby(const std::string &tag, TagAttrs &m) {
     if (!compositor_ || msg_layer_.empty()) return false;
     auto& page=msg_text_[msg_layer_];
     if (!page.ruby_active) {
-        page.ruby_active=true; page.ruby_start=page.text.size(); page.ruby_text=m["text"];
+        page.ruby_active=true; page.ruby_start=page.text.size();
+        // Display text arrives as UTF-8 (UTF-8 titles) or raw CP932 bytes
+        // (Shift_JIS titles); normalize at ingestion so message layout and
+        // ruby byte spans stay consistent in UTF-8.
+        DecodeTextToUtf8(m["text"], page.ruby_text);
     }
     return true;
 }
@@ -218,7 +223,15 @@ bool LuaEngine::TagPrint(const std::string &tag, TagAttrs &m) {
     if (!compositor_ || msg_layer_.empty()) return false;
     auto& page = msg_text_[msg_layer_];
     auto& text = page.text;
-    text += m["data"];
+    // Normalize display text to UTF-8 before appending. Lua/iet sources of
+    // CP932 titles stay raw (their inline Lua depends on the original bytes),
+    // so printed strings and variables arrive as CP932 and would otherwise be
+    // laid out byte-by-byte and render as missing-glyph boxes.
+    {
+        std::string decoded;
+        DecodeTextToUtf8(m["data"], decoded);
+        text += decoded;
+    }
     if (page.ruby_active) return true;
     // A layer's explicit style wins over declared game defaults. For a new
     // layer, resolve defaults per attribute: a declared size must not borrow
