@@ -80,6 +80,15 @@ bool PutFlow(std::vector<uint8_t>& out, const CheckpointFlow& flow, std::string&
     return true;
 }
 
+bool PutMessage(const CheckpointV2& input, std::vector<uint8_t>& out, std::string& error) {
+    if (input.message_stack.size() > kMaxItems) return Fail(error, "too many message layers");
+    if (!PutString(out, input.message_layer, error)) return false;
+    Put32(out, static_cast<uint32_t>(input.message_stack.size()));
+    for (const auto& layer : input.message_stack)
+        if (!PutString(out, layer, error)) return false;
+    return true;
+}
+
 bool PutVariables(std::vector<uint8_t>& out, const VariableBank& variables, std::string& error) {
     if (variables.size() > kMaxItems) return Fail(error, "too many checkpoint variables");
     Put32(out, static_cast<uint32_t>(variables.size()));
@@ -208,6 +217,18 @@ bool GetWait(Reader& in, CheckpointWait& wait) {
            Fail(in.error, "invalid checkpoint wait");
 }
 
+bool GetMessage(Reader& in, CheckpointV2& output) {
+    uint32_t count = 0;
+    if (!in.String(output.message_layer) || !in.Count(count)) return false;
+    for (uint32_t i = 0; i < count; ++i) {
+        std::string layer;
+        if (!in.String(layer)) return false;
+        output.message_stack.push_back(std::move(layer));
+    }
+    output.has_message_state = true;
+    return in.Done();
+}
+
 bool GetFlow(Reader& in, CheckpointFlow& flow) {
     if (!in.String(flow.current_file) || !in.Index(flow.pc)) return false;
     if (flow.pc == std::numeric_limits<size_t>::max()) return Fail(in.error, "invalid current PC");
@@ -295,17 +316,19 @@ bool EncodeCheckpointV2(const CheckpointV2& input, std::vector<uint8_t>& output,
                         std::string& error) {
     error.clear();
     output.clear();
-    std::vector<uint8_t> variables, flow, scopes, scene;
+    std::vector<uint8_t> variables, flow, scopes, scene, message;
     if (!PutVariables(variables, input.variables, error) ||
         !PutFlow(flow, input.flow, error) ||
         !PutScopes(scopes, input.scopes, error) ||
-        !PutScene(scene, input.scene, error)) return false;
+        !PutScene(scene, input.scene, error) ||
+        !PutMessage(input, message, error)) return false;
     output = {'A', 'R', 'C', 'V'};
     Put32(output, 2);
     PutSection(output, variables);
     PutSection(output, flow);
     PutSection(output, scopes);
     PutSection(output, scene);
+    PutSection(output, message);
     if (output.size() + 4 > kMaxBytes) return Fail(error, "checkpoint is too large");
     Put32(output, crc32(0, output.data(), output.size()));
     return true;
@@ -328,9 +351,15 @@ bool DecodeCheckpointV2(const std::vector<uint8_t>& bytes, CheckpointV2& output,
     CheckpointV2 next;
     Reader variables{bytes, 0, 0, error}, flow{bytes, 0, 0, error};
     Reader scopes{bytes, 0, 0, error}, scene{bytes, 0, 0, error};
+    Reader message{bytes, 0, 0, error};
     if (!in.Section(variables) || !in.Section(flow) || !in.Section(scopes) || !in.Section(scene)) return false;
     if (!GetVariables(variables, next.variables) || !GetFlow(flow, next.flow) ||
         !GetScopes(scopes, next.scopes) || !GetScene(scene, next.scene)) return false;
+    // Optional message-layer section (newer writers). Older ARCV v2 files end
+    // right after the scene section; the loader keeps the adv fallback.
+    if (!in.Done()) {
+        if (!in.Section(message) || !GetMessage(message, next)) return false;
+    }
     if (!in.Done()) return Fail(error, "trailing checkpoint data");
     output = std::move(next);
     return true;

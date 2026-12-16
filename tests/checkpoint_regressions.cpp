@@ -27,6 +27,9 @@ int main() {
     input.scopes.push_back({{"time", {true, "1000"}}, {"name", {false, ""}}});
     input.scene.push_back({"lyc", {{"id", "bg"}, {"file", "image/bg"}}});
     input.scene.push_back({"print", {{"data", "restored"}}});
+    input.message_layer = "adv";
+    input.message_stack = {"", "name"};
+    input.has_message_state = true;
 
     artc::CheckpointV2 output;
     std::vector<uint8_t> bytes;
@@ -38,6 +41,9 @@ int main() {
     Check(output.scopes == input.scopes, "macro scope round trip");
     Check(output.scene.size() == 2 && output.scene[1].attrs.at("data") == "restored",
           "scene command round trip");
+    Check(output.has_message_state && output.message_layer == "adv" &&
+              output.message_stack == input.message_stack,
+          "selected message layer round trip");
 
     auto rejected = [&](const std::vector<uint8_t>& candidate, const char *name) {
         artc::CheckpointV2 decoded;

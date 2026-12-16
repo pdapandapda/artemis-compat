@@ -44,6 +44,16 @@ struct CheckpointV2 {
     CheckpointFlow flow;
     CheckpointScopes scopes;
     std::vector<SavedCommand> scene;
+    // Selected message layer ([chgmsg id=...]) and its nested selection stack.
+    // The ADV framework saves at [autosave]/menu points while a scenario
+    // message layer (usually "adv") is selected; on load the scenario
+    // resumes and raw text must keep printing to that layer even though the
+    // title/load UI has since selected its own button layers. has_message_state
+    // is false for older ARCV v2 files without the optional section (the
+    // loader falls back to "adv").
+    std::string message_layer;
+    std::vector<std::string> message_stack;
+    bool has_message_state = false;
 };
 
 inline bool operator==(const CheckpointWait& a, const CheckpointWait& b) {

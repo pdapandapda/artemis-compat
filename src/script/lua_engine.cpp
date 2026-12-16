@@ -2189,6 +2189,9 @@ bool LuaEngine::SaveSnapshot(const std::string& file) {
     }
     if(script_runner_) checkpoint.flow=script_runner_->CaptureFlow();
     checkpoint.scopes=var_scopes_;
+    checkpoint.message_layer=msg_layer_;
+    checkpoint.message_stack=msg_layer_stack_;
+    checkpoint.has_message_state=true;
     std::string error;
     if(compositor_ && !compositor_->CaptureScene(checkpoint.scene,error)) {
         Log(kLogError,"save: unsupported scene state: "+error);return false;
@@ -2252,6 +2255,16 @@ bool LuaEngine::LoadSnapshot(const std::string& file) {
             const auto prefix=v.first.substr(0,2);
             if(prefix!="g." && prefix!="s." && prefix!="t.")vars_[v.first]=std::move(v.second);
         }
+        // Restore the scenario message-layer selection before onLoad runs:
+        // the framework's restore() selects notification/save UI layers in
+        // balanced [chgmsg]/[/chgmsg] pairs and closes with the saved seq
+        // layer selected, so resuming scenario text keeps printing to "adv".
+        // Older checkpoints lack the section; "adv" is the scenario layer.
+        msg_layer_ = checkpoint.has_message_state ? checkpoint.message_layer : "adv";
+        msg_layer_stack_ = checkpoint.has_message_state ? checkpoint.message_stack
+                                                        : std::vector<std::string>{};
+        if(msg_layer_.empty() && !checkpoint.has_message_state) msg_layer_="adv";
+        sysvals_["current_message_layer"]=msg_layer_;
         advance(LoadPhase::RestoreData);
         tag_queue_.clear();SuspendWait();SetAutoMode(false);
         save_image_={};
@@ -2297,6 +2310,9 @@ bool LuaEngine::LoadSnapshot(const std::string& file) {
         const auto prefix=v.first.substr(0,2);
         if(prefix!="g." && prefix!="s." && prefix!="t.")vars_[v.first]=std::move(v.second);
     }
+    msg_layer_="adv";
+    msg_layer_stack_.clear();
+    sysvals_["current_message_layer"]=msg_layer_;
     advance(LoadPhase::RestoreData);
     tag_queue_.clear();SuspendWait();SetAutoMode(false);
     save_image_={};

@@ -2158,6 +2158,7 @@ int main(int argc, char** argv) {
         scene.Draw();
         Check(scene.BeginTransition(0,100,{},0,0,0),"start checkpoint v2 transition");
         engine.SetTimedWait(20,false);
+        Check(engine.DispatchTag("chgmsg",{{"id","adv"}}),"select message layer before save");
         Check(engine.SaveSnapshot("one.dat"),"commit v2 checkpoint");
         engine.DispatchTag("var",{{"name","scr"},{"data","changed"}});
         flow.DiscardFlow();
@@ -2167,6 +2168,9 @@ int main(int argc, char** argv) {
         Check(engine.LoadSnapshot("one.dat"),"restore v2 checkpoint");
         Check(flow.CurrentFile()=="flow_sub.iet" && flow.StackFiles().size()==2,
               "v2 restores nested runner");
+        Check(engine.DoString("assert(e:var('s.current_message_layer')=='adv')",
+                              "v2 message layer"),
+              "v2 restores the selected message layer");
         Check(scene.Layers().size()==2 && scene.Layers().at(1).text=="first text",
               "v2 restores image and text");
         Check(!scene.TransitionActive(),"v2 drops only the old transition overlay");
