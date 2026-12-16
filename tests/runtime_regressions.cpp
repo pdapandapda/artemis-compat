@@ -576,6 +576,13 @@ int main(int argc, char** argv) {
         Check(!barriers.IsWaiting(), "implicit wait ignores infinite decoration");
         barriers.DispatchTag("wt", {});
         Check(!barriers.IsWaiting(), "wt ignores infinite decoration");
+        // ADV 空行 wait() must not be held by a 30s background camera pan
+        // lytween; otherwise adv_click (which enables the right-click menu)
+        // stays queued behind the wait for the whole pan.
+        animations.AddTween("1.0.0.0.0", {{"left","0,100"},{"time","30000"}}, barriers.NowMs());
+        barriers.DispatchTag("wait", {});
+        Check(!barriers.IsWaiting(), "implicit wait ignores decorative background pan");
+        animations.DeleteTweens("1.0.0.0.0");
         animations.AddTween("barrier", {{"alpha","255,0"},{"time","60000"}}, barriers.NowMs());
         barriers.DispatchTag("wait", {{"scenario","1"},{"input","0"}});
         Check(barriers.IsWaiting(), "scenario wait still blocks on a long finite tween");

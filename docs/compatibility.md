@@ -14,7 +14,7 @@ E-mote 的逐项证据、未知项和排期以[能力证据](emote-capability-ev
 | **配置** | `system.ini` 的 WINDOWS／ANDROID／IOS／WASM／SWITCH／PS4 节 |
 | **脚本** | Lua 5.1.5 与 `e` 桥表；`system/init.lua` 启动链、adv 框架；iet 解释器；可重入原生 asb runner；`$` 表达式求值；`calllua` 的 `function` 属性支持 `$` 变量；框架 `tags.<name>`/Lua 全局标签优先于同名宏标签（避免 `[autosave allow="1"]` 误触发 `*autosave` 覆盖自动存档）；按键 override、逐帧边沿派发、事件过滤器与 auto-read |
 | **文本** | 消息层 `chgmsg`／`print`／`rt`／`sceout`／`scein`（隐藏/恢复已渲染页而不清空；读档检查点恢复当前消息层与嵌套栈）；stb_truetype 多行栅格化；按层 font rect 与 wrap 折行；对齐、描边、ruby、基本禁则／悬挂、逐字入场、点击补全与按层多页 |
-| **图层** | lyc／lyprop／lydel／lyevent；按图层 ID 排序；父子变换与逆矩阵命中测试；draggable／dragarea；lytween／tween（带 `delay` 时先保持 `from` 起始值再动画）、trans（以最近宿主帧为旧帧源，脚本中途 `[flip]` 不污染转场）和 lyshader；中间层蒙版／裁剪 |
+| **图层** | lyc／lyprop／lydel／lyevent；按图层 ID 排序；父子变换与逆矩阵命中测试；draggable／dragarea；lytween／tween（带 `delay` 时先保持 `from` 起始值再动画；零时长 `wait` 只等文字显现/转场，不被背景 30s 平移 tween 阻塞）、trans（以最近宿主帧为旧帧源，脚本中途 `[flip]` 不污染转场）和 lyshader；中间层蒙版／裁剪 |
 | **渲染** | GLES2 层合成器、stage 坐标与 SIDECUT letterbox 视口；场景 FBO；`takess`／`savess` PNG 快照；draw[] 层诊断日志 |
 | **音频** | stb_vorbis 分块流与平台音频后端（OpenSL ES／OHAudio／AudioUnit／ALSA）；BGM／SE／语音；曲目接续、逻辑声道、定时增益／声像与交叉淡化；`[wait se=]`、`setonsoundfinish` 和生命周期静音 |
 | **视频** | 可选 FFmpeg 解复用／解码；支持全屏或指定图层、循环、等待与取消键 |

@@ -99,8 +99,21 @@ bool LuaEngine::TagWait(const std::string &tag, TagAttrs &m) {
         // a click barrier. Framework wt() emits {wait,input=1}, sometimes
         // twice after a transition. The second must complete immediately
         // when there is no animation left. `@` establishes a click wait.
-        const double pending = compositor_
-            ? compositor_->PendingBlockingAnimationMs(NowMs()) : 0;
+        //
+        // A zero-time wait (ADV 空行's `wait()` / smooth-text wait) must only
+        // hold for text reveal and an active scene transition, not for
+        // arbitrary decorative lyttween work. Background camera pans are
+        // finite 30s left/top lytweens (bg locate="...", speed="30000"); if
+        // they counted here, every ADV blank-line wait during a pan would
+        // block the queued adv_click() that sets adv.attoflag, leaving
+        // getMessageMode/menu_check rejecting right-click with only the
+        // error SE until the player left-clicks or 30s elapse.
+        double pending = 0;
+        if (compositor_) {
+            const double now = NowMs();
+            pending = std::max(compositor_->PendingTextMs(now),
+                               compositor_->TransitionRemainingMs(now));
+        }
         if (pending > 1) SetTimedWait(static_cast<int>(std::min(pending, 2147483647.0)), in == "1" || in == "2");
     }
     return true;
