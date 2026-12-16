@@ -5,6 +5,7 @@
 // placement are exactly predictable. No commercial font data.
 
 #include "render/glyph_atlas.h"
+#include "render/rft_font.h"
 #include "stb_truetype.h"
 
 #include <cstdint>
@@ -129,6 +130,77 @@ int main() {
     Check(atlas.Lookup(&info, {glyph_a, s32, 0, 0xffffff, 0, 1}) == font1,
           "font keyed lookup hits its own cell");
     Check(atlas.Misses() == m0 + 8, "font variants both miss");
+
+    // ---- pre-rasterized (rft raster font) coverage cells ------------------
+    // Same footprint/compositing path as stbtt cells, without a font file.
+    {
+        const uint8_t patch[4] = {255, 255, 255, 255};
+        const auto *rc = atlas.LookupCoverage(patch, 2, 2, -2, -3,
+                                              {7, 1.0f, 0, 0xff0000, 0, 9});
+        Check(rc != nullptr && rc->w == 2 && rc->h == 2 &&
+                  rc->xoff == -2 && rc->yoff == -3,
+              "coverage lookup keeps bitmap size and caller offsets");
+        const auto *rh = atlas.LookupCoverage(patch, 2, 2, -2, -3,
+                                              {7, 1.0f, 0, 0xff0000, 0, 9});
+        Check(rh == rc, "coverage lookup caches by key");
+        const auto &rp = atlas.Pages()[rc->page];
+        const int rx = static_cast<int>(rc->u0 * artc::GlyphAtlas::Page::kWidth);
+        const int ry = static_cast<int>(rc->v0 * artc::GlyphAtlas::Page::kHeight);
+        const size_t roff = (static_cast<size_t>(ry) * artc::GlyphAtlas::Page::kWidth + rx) * 4;
+        Check(rp.pixels[roff] == 255 && rp.pixels[roff + 3] == 255,
+              "coverage lookup composites colour and alpha");
+    }
+
+    // ---- rft3 container parsing and CP932 slot layout ---------------------
+    {
+        static const uint8_t kPng2x2[] = {
+            0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,
+            0x00,0x00,0x00,0x0d,0x49,0x48,0x44,0x52,
+            0x00,0x00,0x00,0x02,0x00,0x00,0x00,0x02,
+            0x08,0x00,0x00,0x00,0x00,0x57,0xdd,0x52,0xf8,
+            0x00,0x00,0x00,0x0e,0x49,0x44,0x41,0x54,
+            0x78,0xda,0x63,0x60,0x70,0x60,0x68,0xf8,0x0f,
+            0x00,0x03,0x05,0x01,0xc0,0x53,0x5b,0x15,0x9f,
+            0x00,0x00,0x00,0x00,0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82};
+        const int count = 40;
+        const uint32_t first = 4 + count * 8;
+        std::vector<uint8_t> rft;
+        auto put_le = [&](uint32_t v) {
+            rft.push_back(v & 0xFF); rft.push_back((v >> 8) & 0xFF);
+            rft.push_back((v >> 16) & 0xFF); rft.push_back((v >> 24) & 0xFF);
+        };
+        rft.insert(rft.end(), {'r','f','t','3'});
+        for (int i = 0; i < count; ++i) {
+            put_le(first);
+            put_le(sizeof(kPng2x2));
+        }
+        rft.insert(rft.end(), std::begin(kPng2x2), std::end(kPng2x2));
+        artc::RftFont font;
+        Check(font.Load(rft, 26) && font.valid(), "parse synthetic rft3 container");
+        Check(font.native_size() == 26, "retain native raster size");
+        Check(artc::RftFont::SlotForCode(0x0021) == 1, "ASCII '!' slot 1");
+        Check(artc::RftFont::SlotForCode(0x007E) == 94, "ASCII '~' slot 94");
+        Check(artc::RftFont::SlotForCode(0x00A1) == 95, "Latin-1 0xA1 slot 95");
+        Check(artc::RftFont::SlotForCode(0x00DF) == 157, "Latin-1 0xDF slot 157");
+        Check(artc::RftFont::SlotForCode(0x824F) == 429, "CP932 ０ slot 429");
+        Check(artc::RftFont::SlotForCode(0x82A0) == 510, "CP932 あ slot 510");
+        Check(artc::RftFont::SlotForCode(0x8A66) == 2500, "CP932 廓 slot 2500");
+        Check(artc::RftFont::SlotForCode(0x9FE2) == 8000, "CP932 溪 slot 8000");
+        Check(artc::RftFont::SlotForCode(0xE7F5) == 10000, "CP932 鋏 high-lead slot 10000");
+        Check(artc::RftFont::SlotForCode(0xEAA4) == 10687, "CP932 熙 high-lead slot 10687");
+        Check(font.GlyphIndex('A') == 33, "Unicode ASCII resolves through cp932");
+        int gw = 0, gh = 0;
+        Check(font.GlyphSize(33, &gw, &gh) && gw == 2 && gh == 2, "glyph PNG header size");
+        artc::RftBitmap bitmap;
+        Check(font.Glyph(33, &bitmap) && bitmap.width == 2 && bitmap.height == 2 &&
+                  bitmap.alpha.size() == 4 &&
+                  bitmap.alpha[0] == 0 && bitmap.alpha[1] == 64 &&
+                  bitmap.alpha[2] == 128 && bitmap.alpha[3] == 255,
+              "decode grayscale glyph mask");
+        std::vector<uint8_t> bad = {'r','f','t','2',0,0,0,0};
+        artc::RftFont rejected;
+        Check(!rejected.Load(bad, 26), "reject non-rft3 container");
+    }
 
     if (g_failures == 0) std::cout << "glyph_atlas_regressions: ok\n";
     return g_failures == 0 ? 0 : 1;

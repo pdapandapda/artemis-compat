@@ -61,6 +61,12 @@ public:
     // cache first — the caller must re-resolve when WasReset() reports it.
     const Entry *Lookup(const stbtt_fontinfo *info, const Key &key);
 
+    // Pack a pre-rasterized 8-bit coverage mask (rft raster font glyphs).
+    // `coverage` holds gw*gh bytes; xoff/yoff are the cell offsets applied
+    // by SetText (dw glyph the same colour/outline treatment as Lookup).
+    const Entry *LookupCoverage(const uint8_t *coverage, int gw, int gh,
+                                int xoff, int yoff, const Key &key);
+
     const std::vector<Page> &Pages() const { return pages_; }
     // True when the last Lookup triggered the page-watermark eviction.
     // Entry copies held before it (layer glyphs, uploaded textures) are
@@ -75,6 +81,8 @@ public:
 
 private:
     void NewPage();
+    const Entry *AddCell(const uint8_t *cov, int cw, int ch, int gw, int gh,
+                         int xoff, int yoff, const Key &key);
 
     // ~170 cells per 1024^2 page at typical 64x80 glyph boxes; six pages
     // keep pathological style diversity bounded while normal dialogue never

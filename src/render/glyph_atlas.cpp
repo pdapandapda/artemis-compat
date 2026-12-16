@@ -41,14 +41,42 @@ const GlyphAtlas::Entry *GlyphAtlas::Lookup(const stbtt_fontinfo *info,
         stbtt_FreeBitmap(bmp, nullptr);
         return nullptr; // legacy degenerate-width failure
     }
-    std::vector<uint8_t> cov(static_cast<size_t>(cw) * ch, 0),
-        pixels(cov.size() * 4, 0);
+    std::vector<uint8_t> cov(static_cast<size_t>(cw) * ch, 0);
     if (bmp)
         for (int y = 0; y < gh; ++y)
             for (int x = 0; x < gw; ++x)
                 cov[static_cast<size_t>(y + key.outline) * cw + x + key.outline] =
                     bmp[y * gw + x];
     stbtt_FreeBitmap(bmp, nullptr);
+    return AddCell(cov.data(), cw, ch, gw, gh, xoff, yoff, key);
+}
+
+const GlyphAtlas::Entry *GlyphAtlas::LookupCoverage(const uint8_t *coverage,
+                                                     int gw, int gh, int xoff,
+                                                     int yoff, const Key &key) {
+    const auto cached = cache_.find(key);
+    if (cached != cache_.end()) {
+        ++hits_;
+        return &cached->second;
+    }
+    if (!coverage || gw <= 0 || gh <= 0) return nullptr;
+    const int cw = gw + 2 * key.outline, ch = gh + 2 * key.outline;
+    if (cw + 2 > Page::kWidth || ch + 2 > Page::kHeight) return nullptr;
+    ++misses_;
+    std::vector<uint8_t> cov(static_cast<size_t>(cw) * ch, 0);
+    for (int y = 0; y < gh; ++y)
+        std::copy_n(coverage + static_cast<size_t>(y) * gw, gw,
+                    cov.data() + static_cast<size_t>(y + key.outline) * cw +
+                        key.outline);
+    return AddCell(cov.data(), cw, ch, gw, gh, xoff, yoff, key);
+}
+
+const GlyphAtlas::Entry *GlyphAtlas::AddCell(const uint8_t *cov, int cw, int ch,
+                                             int gw, int gh, int xoff, int yoff,
+                                             const Key &key) {
+    (void)gw;
+    (void)gh;
+    std::vector<uint8_t> pixels(static_cast<size_t>(cw) * ch * 4, 0);
     for (int y = 0; y < ch; ++y)
         for (int x = 0; x < cw; ++x) {
             const size_t off = static_cast<size_t>(y) * cw + x;

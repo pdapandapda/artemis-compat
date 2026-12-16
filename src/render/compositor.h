@@ -16,6 +16,7 @@
 #include "util/text.h"
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -25,6 +26,7 @@
 namespace artc {
 
 class PackManager;
+class RftFont;
 
 struct TextGlyph {
     float x = 0, y = 0, w = 0, h = 0;
@@ -502,6 +504,20 @@ private:
     std::map<std::string, void *> fonts_info_;
     std::map<std::string, int> fonts_id_;
     int next_font_id_ = 1;
+
+    // Native .rft raster fonts (rft3). LoadFont stores the family base path
+    // when no TTF/OTF entry exists; SetText selects the closest stored pixel
+    // size, scaling only when the exact size is absent.
+    struct RftInstance {
+        std::shared_ptr<RftFont> font;
+        int id = 0;
+        int native_size = 0;
+    };
+    bool rft_active_ = false;
+    std::string rft_family_;
+    std::vector<int> rft_family_sizes_;
+    std::map<std::string, RftInstance> rft_instances_;
+    const RftInstance *EnsureRftInstance(const std::string &path, int native_size);
 
     // persistent glyph cache (see glyph_atlas.h): rasterized cells survive
     // SetText calls; the compositor owns page textures + upload generations.

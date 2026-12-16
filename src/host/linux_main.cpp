@@ -874,6 +874,10 @@ int main(int argc, char **argv) {
 
     if (g_window) g_window = nullptr;
     glfwMakeContextCurrent(window);
+    // Quitting via the window close button never reaches the script's [exit]
+    // tag, so flush the same system data here (quit-dialog settings, config).
+    if (engine->ctx && engine->booted && engine->ctx->Started())
+        engine->ctx->lua().PersistSystemState();
     engine->FinishAcceptance("linux host");
     const int exit_code = engine->exit_code;
     g_engine = nullptr;

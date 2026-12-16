@@ -15,6 +15,7 @@
 #if defined(ARTC_HAS_GLES)
 #include "render/gles2_headers.h"
 #include "render/shader_compat.h"
+#include "render/rft_font.h"
 #define STB_IMAGE_IMPLEMENTATION
 #include "render/stb_image.h"
 #include "render/stb_truetype.h"   // implementations live in glyph_atlas.cpp
@@ -38,6 +39,74 @@ bool InLayerTree(std::string_view root,std::string_view id) {
 }
 bool ValidEmoteRegistration(const Layer& l) {
     return !l.effect.emote_owner.empty() && InLayerTree(l.effect.emote_owner,l.id);
+}
+
+std::string NormalizeRftKey(const std::string &path) {
+    std::string out;
+    out.reserve(path.size());
+    for (char c : path) {
+        if (c == '\\') out += '/';
+        else out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return out;
+}
+
+// Stored pixel sizes of an .rft family: entries named `<face>_<digits>.rft`
+// anywhere in the pack chain (later patch packs may add sizes).
+std::vector<int> CollectRftSizes(const PackManager *packs, const std::string &face) {
+    std::vector<int> sizes;
+    if (!packs || face.empty()) return sizes;
+    const std::string prefix = NormalizeRftKey(face) + "_";
+    for (const auto &pack : packs->Packs()) {
+        if (!pack) continue;
+        for (const auto &entry : pack->Entries()) {
+            const std::string name = NormalizeRftKey(entry.name);
+            if (name.size() <= prefix.size() + 4) continue;
+            if (name.compare(0, prefix.size(), prefix) != 0) continue;
+            if (name.compare(name.size() - 4, 4, ".rft") != 0) continue;
+            const std::string digits =
+                name.substr(prefix.size(), name.size() - prefix.size() - 4);
+            if (digits.empty()) continue;
+            bool numeric = true;
+            for (char c : digits) if (c < '0' || c > '9') { numeric = false; break; }
+            if (!numeric) continue;
+            const int size = std::atoi(digits.c_str());
+            if (size > 0 && std::find(sizes.begin(), sizes.end(), size) == sizes.end())
+                sizes.push_back(size);
+        }
+    }
+    std::sort(sizes.begin(), sizes.end());
+    return sizes;
+}
+
+bool HasRftFamily(const PackManager *packs, const std::string &face) {
+    return !CollectRftSizes(packs, face).empty();
+}
+
+// Bilinear grayscale resampling used only when a requested pixel size has no
+// exactly matching .rft file (e.g. annotation sizes 16/21 for a 26px face).
+void ResizeCoverage(const uint8_t *src, int sw, int sh, int dw, int dh,
+                    std::vector<uint8_t> &dst) {
+    dst.assign(static_cast<size_t>(dw) * dh, 0);
+    if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
+    const float fx = static_cast<float>(sw) / dw;
+    const float fy = static_cast<float>(sh) / dh;
+    for (int y = 0; y < dh; ++y) {
+        const float sy = (y + 0.5f) * fy - 0.5f;
+        const int y0 = std::clamp(static_cast<int>(std::floor(sy)), 0, sh - 1);
+        const int y1 = std::min(y0 + 1, sh - 1);
+        const float wy = std::clamp(sy - y0, 0.0f, 1.0f);
+        for (int x = 0; x < dw; ++x) {
+            const float sx = (x + 0.5f) * fx - 0.5f;
+            const int x0 = std::clamp(static_cast<int>(std::floor(sx)), 0, sw - 1);
+            const int x1 = std::min(x0 + 1, sw - 1);
+            const float wx = std::clamp(sx - x0, 0.0f, 1.0f);
+            const float top = src[y0 * sw + x0] * (1 - wx) + src[y0 * sw + x1] * wx;
+            const float bot = src[y1 * sw + x0] * (1 - wx) + src[y1 * sw + x1] * wx;
+            dst[y * dw + x] = static_cast<uint8_t>(
+                std::lround(std::clamp(top * (1 - wy) + bot * wy, 0.0f, 255.0f)));
+        }
+    }
 }
 }
 
@@ -1443,17 +1512,60 @@ void Compositor::LoadMask(const std::string& file) {
     mask={CreateTexture(pixels,w,h),w,h};stbi_image_free(pixels);
 }
 
+const Compositor::RftInstance *Compositor::EnsureRftInstance(
+        const std::string &path, int native_size) {
+    auto found = rft_instances_.find(path);
+    if (found != rft_instances_.end()) return &found->second;
+    std::vector<uint8_t> bytes;
+    if (!packs_ || !packs_->Read(path, bytes)) {
+        Log(kLogWarn, "rft font file missing: " + path);
+        return nullptr;
+    }
+    auto font = std::make_shared<RftFont>();
+    if (!font->Load(std::move(bytes), native_size)) {
+        Log(kLogError, "rft font invalid: " + path);
+        return nullptr;
+    }
+    RftInstance inst;
+    inst.font = std::move(font);
+    inst.native_size = native_size;
+    inst.id = next_font_id_++;
+    auto inserted = rft_instances_.emplace(path, std::move(inst));
+    Log(kLogInfo, "rft font loaded: " + path + " (" + std::to_string(native_size) + "px)");
+    return &inserted.first->second;
+}
+
 bool Compositor::LoadFont(const std::string &file) {
     if (!gl_ready_ || !packs_) return false;
     if (font_ready_ && file == font_path_) return true;
     std::vector<uint8_t> data;
-    std::string actual = file;
     bool found = packs_->Read(file, data);
+    // Raster rft3 family (e.g. "image/font/FOT-AnticCezannePro-DB"): the
+    // concrete `_<size>.rft` file is chosen later when SetText knows the
+    // requested pixel size. No other face is substituted.
     if (!found) {
-        // Some titles name a proprietary rasterised face (e.g. an .rft-only
-        // FOT-* name) that has no standalone TTF/OTF entry. Fall back to the
-        // first TTF/OTF bundled in the pack chain instead of leaving text
-        // unrendered; the requested face is still tried first on later calls.
+        std::vector<int> sizes = CollectRftSizes(packs_, file);
+        if (!sizes.empty()) {
+            rft_active_ = true;
+            rft_family_ = file;
+            rft_family_sizes_ = std::move(sizes);
+            font_path_ = file;
+            font_info_ = nullptr;
+            font_id_ = 0;
+            font_ready_ = true;
+            std::string list;
+            for (int sz : rft_family_sizes_) {
+                if (!list.empty()) list += ",";
+                list += std::to_string(sz);
+            }
+            Log(kLogInfo, "rft font family: " + file + " sizes=" + list);
+            return true;
+        }
+    }
+    std::string actual = file;
+    if (!found) {
+        // Legacy behavior for faces that name neither a TTF/OTF nor an rft
+        // family: try the first bundled TTF/OTF so text still renders.
         const std::string bundled = packs_->FindFont();
         if (!bundled.empty() && bundled != file && packs_->Read(bundled, data)) {
             found = true;
@@ -1465,7 +1577,10 @@ bool Compositor::LoadFont(const std::string &file) {
         Log(kLogWarn, "font not found in packs: " + file);
         return false;
     }
-    if (font_ready_ && actual == font_path_) return true;
+    if (font_ready_ && actual == font_path_ && !rft_active_) return true;
+    rft_active_ = false;
+    rft_family_.clear();
+    rft_family_sizes_.clear();
     auto cached = fonts_info_.find(actual);
     if (cached == fonts_info_.end()) {
         fonts_data_[actual] = std::move(data);
@@ -1547,6 +1662,26 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
         return it == style.end() ? fallback : std::atof(it->second.c_str());
     };
     size = std::clamp(size, 1.0f, 256.0f);
+    // Native .rft family: pick the stored pixel size nearest the request and
+    // use its PNG masks directly (scale only when no exact size is shipped).
+    const RftInstance *rft_instance = nullptr;
+    const RftFont *rft = nullptr;
+    int active_font_id = font_id_;
+    if (rft_active_ && packs_) {
+        if (rft_family_sizes_.empty()) return false;
+        int native = rft_family_sizes_.front();
+        for (int candidate : rft_family_sizes_) {
+            const int d = std::abs(candidate - static_cast<int>(std::lround(size)));
+            const int best = std::abs(native - static_cast<int>(std::lround(size)));
+            if (d < best || (d == best && candidate > native)) native = candidate;
+        }
+        const std::string path = rft_family_ + "_" + std::to_string(native) + ".rft";
+        rft_instance = EnsureRftInstance(path, native);
+        if (!rft_instance) return false;
+        rft = rft_instance->font.get();
+        active_font_id = rft_instance->id;
+        font_id_ = active_font_id;
+    }
     // [font size] requests the ascender-to-descender pixel height, not
     // pixels per em. Tall vertical metrics otherwise enlarge glyphs and
     // change wrapping. Keep the OS/2 baseline and layout below intact.
@@ -1554,11 +1689,20 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
     // OS/2. Resolve a positive height before dividing; rejecting an unusable
     // font is preferable to feeding infinity into glyph layout or the atlas.
     int height_ascent = 0, height_descent = 0;
-    stbtt_GetFontVMetrics(info, &height_ascent, &height_descent, nullptr);
-    int font_height = height_ascent - height_descent;
-    if (font_height <= 0 &&
-        stbtt_GetFontVMetricsOS2(info, &height_ascent, &height_descent, nullptr))
+    int font_height = 0;
+    if (rft) {
+        // The raster container's line cell is its pixel size; the image top
+        // aligns to the line top and the baseline sits at kAscentRatio.
+        font_height = rft->native_size();
+        height_ascent = static_cast<int>(std::lround(font_height * RftFont::kAscentRatio));
+        height_descent = height_ascent - font_height; // negative
+    } else {
+        stbtt_GetFontVMetrics(info, &height_ascent, &height_descent, nullptr);
         font_height = height_ascent - height_descent;
+        if (font_height <= 0 &&
+            stbtt_GetFontVMetricsOS2(info, &height_ascent, &height_descent, nullptr))
+            font_height = height_ascent - height_descent;
+    }
     if (font_height <= 0) return false;
     const auto height_scale = [font_height](float pixels) {
         return pixels / static_cast<float>(font_height);
@@ -1572,6 +1716,18 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
     // Layout uses the character surface width, including effect padding.
     // Keep the verified pixel-height raster scale; tracking is in stage pixels.
     const auto character_advance = [&](int glyph, float glyph_scale, float spacing) {
+        if (rft) {
+            int natural = 0;
+            if (glyph < 0) {
+                // ASCII space has no stored glyph; half-em blank.
+                natural = static_cast<int>(std::lround(0.5f * font_height * glyph_scale));
+            } else {
+                int gw = 0, gh = 0;
+                if (!rft->GlyphSize(glyph, &gw, &gh)) gw = font_height / 2;
+                natural = static_cast<int>(std::lround(gw * glyph_scale));
+            }
+            return static_cast<int>(std::lround(natural + 2 * outline + shadow + spacing));
+        }
         int advance = 0, bearing = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0;
         stbtt_GetGlyphHMetrics(info, glyph, &advance, &bearing);
         stbtt_GetGlyphBitmapBox(info, glyph, glyph_scale, glyph_scale, &x0, &y0, &x1, &y1);
@@ -1585,11 +1741,16 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
     const uint32_t outline_color = stroke == style.end() ? 0 :
         static_cast<uint32_t>(strtoul(stroke->second.c_str(), nullptr, 16));
     int ascent = 0, descent = 0, linegap = 0;
-    stbtt_GetFontVMetrics(info, &ascent, &descent, &linegap);
-    // CJK fonts often keep a much taller hhea clipping box than their
-    // typographic em box. Using it as a baseline pushes centered button
-    // captions below their scripted top and inflates every line's spacing.
-    stbtt_GetFontVMetricsOS2(info, &ascent, &descent, &linegap);
+    if (rft) {
+        ascent = height_ascent;
+        descent = height_descent;
+    } else {
+        stbtt_GetFontVMetrics(info, &ascent, &descent, &linegap);
+        // CJK fonts often keep a much taller hhea clipping box than their
+        // typographic em box. Using it as a baseline pushes centered button
+        // captions below their scripted top and inflates every line's spacing.
+        stbtt_GetFontVMetricsOS2(info, &ascent, &descent, &linegap);
+    }
     const float sascent = ascent * scale;
     // spacemiddle separates the reserved ruby row from the main glyph row.
     // It is often negative; omitting rubysize makes adjacent lines overlap.
@@ -1625,7 +1786,16 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
     std::vector<int> advances;
     glyphs.reserve(cps.size()); advances.reserve(cps.size());
     for (uint32_t cp : cps) {
-        const int gi = stbtt_FindGlyphIndex(info, static_cast<int>(cp));
+        int gi = -1;
+        if (rft) {
+            if (cp == 0x20) gi = -1; // ASCII space: advance only, no bitmap
+            else {
+                gi = rft->GlyphIndex(cp);
+                if (gi < 0) gi = rft->GlyphIndex(0x3F); // '?' replacement
+            }
+        } else {
+            gi = stbtt_FindGlyphIndex(info, static_cast<int>(cp));
+        }
         glyphs.push_back(gi);
         advances.push_back(character_advance(gi, scale, tracking));
     }
@@ -1646,7 +1816,13 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
         for(size_t k=first;k<last;++k) base_width+=advances[k];
         const size_t glyph_first=glyphs.size();
         for(uint32_t cp:decode(r.text)) {
-            int gi=stbtt_FindGlyphIndex(info,static_cast<int>(cp));
+            int gi=-1;
+            if(rft) {
+                if(cp==0x20) gi=-1;
+                else { gi=rft->GlyphIndex(cp); if(gi<0) gi=rft->GlyphIndex(0x3F); }
+            } else {
+                gi=stbtt_FindGlyphIndex(info,static_cast<int>(cp));
+            }
             cps.push_back(cp); glyphs.push_back(gi);
             advances.push_back(character_advance(gi, ruby_scale, ruby_tracking));
             ruby_width+=advances.back();
@@ -1767,8 +1943,18 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
     int bottom = line_h * n_lines + outline * 2;
     for (size_t k = 0; k < glyphs.size(); ++k) {
         if (lx[k] < 0) continue;
-        int x0, y0, x1, y1;
         const float gs=k<base_count ? scale : ruby_scale;
+        if (rft) {
+            if (glyphs[k] < 0) continue;
+            int gw = 0, gh = 0;
+            if (!rft->GlyphSize(glyphs[k], &gw, &gh)) continue;
+            const int ascent_px = static_cast<int>(std::lround(height_ascent * gs));
+            const int glyph_h = std::max(1, static_cast<int>(std::lround(gh * gs)));
+            bottom = std::max(bottom,
+                              baseline + ly[k] * line_h - ascent_px + glyph_h + outline);
+            continue;
+        }
+        int x0, y0, x1, y1;
         stbtt_GetGlyphBitmapBox(info, glyphs[k], gs, gs, &x0, &y0, &x1, &y1);
         bottom = std::max(bottom, baseline + ly[k] * line_h + y1 + outline);
     }
@@ -1800,9 +1986,32 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
         for (size_t k = 0; k < glyphs.size(); ++k) {
             if (lx[k] < 0) continue;
             const float gs = k < base_count ? scale : ruby_scale;
-            GlyphAtlas::Key key{glyphs[k], gs, outline, color, outline_color};
-            key.font = font_id_;
-            const auto *cell = glyph_atlas_.Lookup(info, key);
+            const GlyphAtlas::Entry *cell = nullptr;
+            if (rft) {
+                if (glyphs[k] < 0) continue; // ASCII space: no bitmap cell
+                RftBitmap bmp;
+                if (!rft->Glyph(glyphs[k], &bmp)) return false;
+                std::vector<uint8_t> scaled;
+                const uint8_t *cov = bmp.alpha.data();
+                int cw = bmp.width, chh = bmp.height;
+                const int dw = std::max(1, static_cast<int>(std::lround(bmp.width * gs)));
+                const int dh = std::max(1, static_cast<int>(std::lround(bmp.height * gs)));
+                if (dw != bmp.width || dh != bmp.height) {
+                    ResizeCoverage(bmp.alpha.data(), bmp.width, bmp.height, dw, dh, scaled);
+                    cov = scaled.data();
+                    cw = dw;
+                    chh = dh;
+                }
+                GlyphAtlas::Key key{glyphs[k], gs, outline, color, outline_color};
+                key.font = active_font_id;
+                const int ascent_px = static_cast<int>(std::lround(height_ascent * gs));
+                cell = glyph_atlas_.LookupCoverage(cov, cw, chh, -outline,
+                                                   -ascent_px, key);
+            } else {
+                GlyphAtlas::Key key{glyphs[k], gs, outline, color, outline_color};
+                key.font = active_font_id;
+                cell = glyph_atlas_.Lookup(info, key);
+            }
             if (!cell) return false; // degenerate cell (legacy failure)
             if (glyph_atlas_.WasReset()) { evicted = true; break; }
             const int free_width=tex_w-2*outline-line_w[ly[k]];
@@ -2000,6 +2209,10 @@ void Compositor::Shutdown() {
     fonts_info_.clear();
     fonts_data_.clear();
     fonts_id_.clear();
+    rft_instances_.clear();
+    rft_family_sizes_.clear();
+    rft_family_.clear();
+    rft_active_ = false;
     next_font_id_ = 1;
     font_info_ = nullptr;
     font_path_.clear();
@@ -2730,7 +2943,8 @@ bool CheckpointResource(PackManager* packs, const std::string& save_directory,
             return !bytes.empty();
         }
     }
-    return false;
+    // Font faces backed by a native .rft family have no extensionless entry.
+    return HasRftFamily(packs, file);
 }
 
 bool CheckpointInteger(const std::string& value, int minimum, int maximum) {

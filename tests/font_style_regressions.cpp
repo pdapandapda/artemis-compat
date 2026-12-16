@@ -75,6 +75,43 @@ std::vector<uint8_t> TallMetricsFont(const std::vector<uint8_t>& original,
     // Its em stays 1000, and no font is redistributed or written separately.
     return hhea_found && (!invalid_os2 || os2_found) ? bytes : std::vector<uint8_t>{};
 }
+// Synthetic rft3 container for the raster-font path. Slots 33 ('A') and
+// 34 ('B') carry distinguishable solid PNG masks; all other slots point to
+// the same white mask (including CP932 slot 510 for U+3042 あ). The test
+// pack only contains this family, so no TTF/OTF fallback could mask a bug.
+std::vector<uint8_t> MakeSyntheticRft(int count) {
+    static const uint8_t kWhite[] = {
+        0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,
+        0x00,0x00,0x00,0x0d,0x49,0x48,0x44,0x52,
+        0x00,0x00,0x00,0x0a,0x00,0x00,0x00,0x14,
+        0x08,0x00,0x00,0x00,0x00,0x91,0x85,0xf3,0x8a,
+        0x00,0x00,0x00,0x11,0x49,0x44,0x41,0x54,
+        0x78,0xda,0x63,0xfc,0xcf,0x00,0x03,0x4c,0x0c,0xc3,0x8c,0x09,
+        0x00,0xec,0x31,0x01,0x27,0xdb,0xeb,0x55,0xb7,
+        0x00,0x00,0x00,0x00,0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82};
+    static const uint8_t kGray[] = {
+        0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,
+        0x00,0x00,0x00,0x0d,0x49,0x48,0x44,0x52,
+        0x00,0x00,0x00,0x06,0x00,0x00,0x00,0x0a,
+        0x08,0x00,0x00,0x00,0x00,0xb2,0x65,0x70,0xef,
+        0x00,0x00,0x00,0x13,0x49,0x44,0x41,0x54,
+        0x78,0xda,0x63,0x3c,0xc1,0xc0,0xc0,0xc0,0xc0,0xc0,0xc4,0x40,0x11,0x05,0x00,0x38,0xea,0x00,0xdc,0x8d,0x08,0xa8,0xc7,
+        0x00,0x00,0x00,0x00,0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82};
+    const uint32_t first = 4 + static_cast<uint32_t>(count) * 8;
+    const uint32_t gray_off = first + sizeof(kWhite);
+    auto put32 = [](std::vector<uint8_t>& out, uint32_t v) {
+        for (int i = 0; i < 4; ++i) out.push_back((v >> (8 * i)) & 255);
+    };
+    std::vector<uint8_t> out = {'r','f','t','3'};
+    for (int i = 0; i < count; ++i) {
+        if (i == 34) { put32(out, gray_off); put32(out, sizeof(kGray)); }
+        else { put32(out, first); put32(out, sizeof(kWhite)); }
+    }
+    out.insert(out.end(), std::begin(kWhite), std::end(kWhite));
+    out.insert(out.end(), std::begin(kGray), std::end(kGray));
+    return out;
+}
+
 int InkHeight(artc::Compositor& c, int width, int height) {
     glViewport(0,0,width,height);
     c.Draw();
@@ -427,6 +464,53 @@ int main() {
         Check(recovered && after && after->glyphs.size()==1,
               "unrelated text still renders after atlas eviction");
         c.Shutdown();
+    }
+    // ---- native .rft raster font rendering --------------------------------
+    {
+        const auto rft = MakeSyntheticRft(512);
+        const std::string rft_name = "image/font/DemoRft_26.rft";
+        const uint32_t rft_index_size = 4 + 16 + rft_name.size();
+        std::vector<uint8_t> rft_pack = {'p','f','8'};
+        Put32(rft_pack, rft_index_size); Put32(rft_pack, 1);
+        Put32(rft_pack, rft_name.size());
+        rft_pack.insert(rft_pack.end(), rft_name.begin(), rft_name.end());
+        Put32(rft_pack, 0);
+        Put32(rft_pack, 7 + rft_index_size);
+        Put32(rft_pack, rft.size());
+        rft_pack.insert(rft_pack.end(), rft.begin(), rft.end());
+        const auto rft_path = std::filesystem::path(
+            path.string() + ".rft.pfs");
+        { std::ofstream out(rft_path, std::ios::binary);
+          out.write(reinterpret_cast<const char*>(rft_pack.data()), rft_pack.size()); }
+        artc::PackManager rft_packs;
+        Check(rft_packs.OpenChain(rft_path.string(), {0}), "open synthetic rft pack");
+        artc::Compositor c; c.Init(256, 192); c.SetPackManager(&rft_packs);
+        Check(c.LoadFont("image/font/DemoRft"), "load rft family by base name");
+        Check(c.SetText("rft", "Aあ", 26, 0xffffff, 200), "render native rft glyphs");
+        const auto* layer = Find(c, "rft");
+        Check(layer && layer->glyphs.size() == 2, "rft text keeps both glyphs");
+        if (layer && layer->glyphs.size() == 2) {
+            Check(std::abs(layer->glyphs[0].w - 10) < 0.01f &&
+                      std::abs(layer->glyphs[0].h - 20) < 0.01f,
+                  "rft glyph cell uses stored PNG dimensions");
+            Check(std::abs(layer->glyphs[1].x - layer->glyphs[0].x - 10) < 0.01f,
+                  "rft advance uses the stored PNG width");
+            Check(layer->text_font == "image/font/DemoRft",
+                  "rft layer records the family face for checkpoints");
+        }
+        glViewport(0, 0, 256, 192); c.Draw();
+        uint8_t pixel[4]{};
+        glReadPixels(2, 192 - 1 - 5, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+        Check(pixel[0] > 200 && pixel[3] > 200, "rft glyph mask reaches the stage");
+        // Requesting a missing stored size picks the nearest file and scales.
+        Check(c.SetText("rft.scaled", "A", 52, 0xffffff, 200), "render scaled rft glyph");
+        const auto* scaled = Find(c, "rft.scaled");
+        Check(scaled && scaled->glyphs.size() == 1 &&
+                  std::abs(scaled->glyphs[0].w - 20) <= 1 &&
+                  std::abs(scaled->glyphs[0].h - 40) <= 1,
+              "rft missing size scales the nearest stored bitmap");
+        c.Shutdown();
+        std::filesystem::remove(rft_path);
     }
     std::filesystem::remove(path);
     eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);

@@ -166,14 +166,17 @@ bool LuaEngine::TagReset(const std::string &tag, TagAttrs &m) {
 // jumps straight to [exit] without calling the framework's syssave().
 // Flush the game's system serialization and the variable bank first so
 // those settings survive the next launch, matching an orderly shutdown.
+void LuaEngine::PersistSystemState() {
+    if (!L_ || save_dir_.empty()) return;
+    lua_getglobal(L_, "system_save");
+    const bool has_save = lua_isfunction(L_, -1) != 0;
+    lua_pop(L_, 1);
+    if (has_save) CallGlobalInternal("system_save", true);
+    SaveSystemData();
+}
+
 bool LuaEngine::TagExit(const std::string &tag, TagAttrs &m) {
-    if (L_ && !save_dir_.empty()) {
-        lua_getglobal(L_, "system_save");
-        const bool has_save = lua_isfunction(L_, -1) != 0;
-        lua_pop(L_, 1);
-        if (has_save) CallGlobalInternal("system_save", true);
-        SaveSystemData();
-    }
+    PersistSystemState();
     RequestExit();
     return true;
 }

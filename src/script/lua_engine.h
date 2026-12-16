@@ -267,6 +267,11 @@ public:
     // so a [reset] reboot can restore sys/conf/gscr. The host loop provides
     // the game directory (pack location) through SetSaveDir.
     void SetSaveDir(const std::string &dir);
+    // Flush the game's own system serialization (if it defines system_save)
+    // and persist the variable bank to system.dat. Used by [exit] and by the
+    // host on window close so configuration changes always survive a quit
+    // even when the script bypasses syssave().
+    void PersistSystemState();
     const std::string &SaveDir() const { return save_dir_; }
     // Persist / restore the script variable bank (fsave_pluto values) around
     // the [save] tag / a [reset] reboot.
