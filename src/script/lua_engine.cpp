@@ -2263,6 +2263,8 @@ bool LuaEngine::LoadSnapshot(const std::string& file) {
         msg_layer_ = checkpoint.has_message_state ? checkpoint.message_layer : "adv";
         msg_layer_stack_ = checkpoint.has_message_state ? checkpoint.message_stack
                                                         : std::vector<std::string>{};
+        msg_layered_stack_.clear();
+        msg_layered_ = false;
         if(msg_layer_.empty() && !checkpoint.has_message_state) msg_layer_="adv";
         sysvals_["current_message_layer"]=msg_layer_;
         advance(LoadPhase::RestoreData);
@@ -2312,6 +2314,8 @@ bool LuaEngine::LoadSnapshot(const std::string& file) {
     }
     msg_layer_="adv";
     msg_layer_stack_.clear();
+    msg_layered_stack_.clear();
+    msg_layered_=false;
     sysvals_["current_message_layer"]=msg_layer_;
     advance(LoadPhase::RestoreData);
     tag_queue_.clear();SuspendWait();SetAutoMode(false);

@@ -150,10 +150,13 @@ bool LuaEngine::TagChgMsg(const std::string &tag, TagAttrs &m) {
     // Temporary selections (icons, names, UI text) nest inside the active
     // scenario message. /chgmsg must return to that caller's layer.
     msg_layer_stack_.push_back(msg_layer_);
+    msg_layered_stack_.push_back(msg_layered_);
     msg_layer_ = it == m.end() ? std::string() : it->second;
     sysvals_["current_message_layer"] = msg_layer_;
-    if (const auto layered = m.find("layered"); layered != m.end())
-        compositor_->SetMessageLayered(msg_layer_, layered->second != "0");
+    const auto layered = m.find("layered");
+    msg_layered_ = layered != m.end() && layered->second != "0";
+    if (layered != m.end())
+        compositor_->SetMessageLayered(msg_layer_, msg_layered_);
     return true;
 }
 
@@ -183,6 +186,8 @@ bool LuaEngine::TagChgMsgEnd(const std::string &tag, TagAttrs &m) {
     if (!compositor_) return false;
     msg_layer_ = msg_layer_stack_.empty() ? std::string() : msg_layer_stack_.back();
     if (!msg_layer_stack_.empty()) msg_layer_stack_.pop_back();
+    msg_layered_ = msg_layered_stack_.empty() ? false : msg_layered_stack_.back();
+    if (!msg_layered_stack_.empty()) msg_layered_stack_.pop_back();
     sysvals_["current_message_layer"] = msg_layer_;
     return true;
 }
@@ -238,6 +243,15 @@ bool LuaEngine::TagPrint(const std::string &tag, TagAttrs &m) {
     // a title's size, while face/color-only defaults retain the visible slot's
     // unspecified legacy attributes.
     const auto fo = font_of_.find(msg_layer_);
+    // An overlay message layer ("layered=1") printed without any font tag or
+    // declared defaults has no layout/font style of its own. SLEEPLESS emits
+    // the save-slot excerpt this way (ui_message(id, text) on
+    // 500.z.bt.N.bg.22 without set_textfont); the official engine leaves such
+    // unstyled UI text invisible instead of drawing it at the stage origin.
+    if (msg_layered_ && fo == font_of_.end() && font_defaults_.empty()) {
+        compositor_->SetText(msg_layer_, "", 40, 0xffffff);
+        return true;
+    }
     std::map<std::string, std::string> fr = font_defaults_;
     if (fo != font_of_.end()) {
         for (const auto& kv : fo->second) fr[kv.first] = kv.second;

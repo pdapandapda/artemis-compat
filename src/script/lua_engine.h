@@ -544,6 +544,8 @@ private:
     // message pipeline: chgmsg-selected layer + accumulated print text
     std::string msg_layer_;
     std::vector<std::string> msg_layer_stack_;
+    bool msg_layered_ = false;
+    std::vector<bool> msg_layered_stack_;
     struct MessagePage {
         std::string text;
         std::vector<TextRuby> ruby;

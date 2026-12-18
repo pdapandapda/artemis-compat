@@ -3013,6 +3013,25 @@ bool CheckpointResource(PackManager* packs, const std::string& save_directory,
     return HasRftFamily(packs, file);
 }
 
+// Save thumbnails captured while the save/load screen is open carry the
+// absolute savepath of the machine that wrote the slot (e.g.
+// "/home/old/Game/save0001"). A checkpoint must stay loadable after the game
+// folder is moved or played from another save directory: if the recorded
+// absolute scene image is gone, retarget it by file name inside the active
+// save directory and let LoadImage resolve it there.
+std::string CheckpointSceneImage(PackManager* packs, const std::string& save_directory,
+                                 const std::string& file) {
+    if (CheckpointResource(packs, save_directory, file)) return file;
+    const bool absolute = !file.empty() &&
+        (file[0] == '/' || file[0] == '\\' ||
+         (file.size() > 1 && file[1] == ':'));
+    if (!absolute) return {};
+    const size_t slash = file.find_last_of("/\\");
+    const std::string name = slash == std::string::npos ? file : file.substr(slash + 1);
+    if (name.empty() || name == "." || name == "..") return {};
+    return CheckpointResource(packs, save_directory, name) ? name : std::string();
+}
+
 bool CheckpointInteger(const std::string& value, int minimum, int maximum) {
     if (!CheckpointNumber(value)) return false;
     const double number = std::strtod(value.c_str(), nullptr);
@@ -3198,7 +3217,7 @@ bool Compositor::ValidateScene(const std::vector<SavedCommand>& scene, std::stri
         if (command.name == "lyc") {
             const auto file = command.attrs.find("file");
             if (file == command.attrs.end() ||
-                !CheckpointResource(packs_, save_directory_, file->second)) {
+                CheckpointSceneImage(packs_, save_directory_, file->second).empty()) {
                 return CheckpointError(error, "scene image is missing");
             }
         } else if (command.name == "font") {
@@ -3294,7 +3313,9 @@ bool Compositor::RestoreScene(const std::vector<SavedCommand>& scene, std::strin
     for (const auto& command : scene) {
         const std::string& id = command.attrs.at("id");
         if (command.name == "lyc") {
-            if (!LoadImage(id, command.attrs.at("file"))) {
+            const std::string resolved = CheckpointSceneImage(
+                packs_, save_directory_, command.attrs.at("file"));
+            if (resolved.empty() || !LoadImage(id, resolved)) {
                 return CheckpointError(error, "failed to restore scene image");
             }
         } else if (command.name == "lyprop") {

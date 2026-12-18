@@ -353,6 +353,15 @@ int main() {
         "recreate message"), "delete message layer"); c.Draw();
     Check(At(9,4)[0]==0, "deleting a layer clears its saved page");
     c.DeleteLayer("2");
+    // SLEEPLESS prints the save-slot excerpt through ui_message(id, text) on
+    // 500.z.bt.N.bg.22 without any set_textfont style. That layered overlay
+    // text must stay invisible instead of rendering at the stage origin.
+    Check(messages.DoString("e:tag{'chgmsg',id='save.excerpt',layered=1}; "
+        "e:tag{'rp'}; e:tag{'print',data='EXCERPT'}; e:tag{'/chgmsg'}",
+        "unstyled layered message"), "render unstyled layered message");
+    for (const auto& l : c.Layers())
+        Check(l.id!="save.excerpt" || (l.text.empty() && l.glyphs.empty()),
+              "unstyled layered ui text remains invisible");
     // The ADV framework clears the restored scenario message with
     // [lydel id="namedmsg"] / [lydel id="name"] after showing it; named message
     // layers keep their rendered page visible until the next print/rp.
@@ -1714,6 +1723,27 @@ int main() {
         Check(scene.CaptureScene(commands,error),"capture final scene during transition");
         Check(scene.RestoreScene(commands,error),"restore final transition scene");
         Check(!scene.TransitionActive(),"old-frame overlay is not restored");
+        // Save thumbnails captured under an old absolute savepath must stay
+        // loadable after moving the game: retarget by basename to the active
+        // save directory, while genuinely missing images still fail.
+        const std::vector<artc::SavedCommand> stale_thumb = {
+            {"lyc",{{"id","slot.thumb"},{"file","/old/machine/CHSSLEEPLESS/scene"}}},
+            {"lyprop",{{"id","slot.thumb"},{"left","5"},{"top","7"}}}};
+        Check(!scene.RestoreScene(stale_thumb,error),
+              "stale absolute scene image rejected without a save directory");
+        scene.SetSaveDirectory(save_directory);
+        Check(scene.RestoreScene(stale_thumb,error),
+              "stale absolute thumbnail retargets into the active save directory");
+        const auto thumb_it=std::find_if(scene.Layers().begin(),scene.Layers().end(),
+                                         [](const auto& layer){return layer.id=="slot.thumb";});
+        Check(thumb_it!=scene.Layers().end() && thumb_it->source_file=="scene" &&
+              thumb_it->tex_w==16,
+              "retargeted save thumbnail loads the local saved image");
+        const std::vector<artc::SavedCommand> missing_abs = {
+            {"lyc",{{"id","slot.thumb"},{"file","/old/machine/CHSSLEEPLESS/nope"}}}};
+        Check(!scene.RestoreScene(missing_abs,error),
+              "stale absolute image without a local copy is still rejected");
+        scene.SetSaveDirectory({});
         const auto before_invalid=scene.Layers();
         auto bad=commands;
         bad.push_back({"lyc",{{"id","missing"},{"file","missing.png"}}});
