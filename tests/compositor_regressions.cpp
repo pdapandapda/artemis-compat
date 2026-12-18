@@ -1212,6 +1212,18 @@ int main() {
               description.find(" 500.0[")<description.find(" 500.d.1["),"ordinary UI preserves its original ID order");
         order.SetMessageLayered("1.80",false);order.Draw();
         Check(Pixel()[2]==255,"message overlay remains above numeric UI regardless of paint");
+        // Scene layers encode stacking in a numeric depth segment:
+        // "-1" (base black) < "0" < "7" (background) < "12" (CG overlay) < "18" (fg sprite).
+        // A plain string compare would put "18" and "12" below "7" and hide sprites.
+        fill("1.0.-1",red);fill("1.0.0.bg.0",green);fill("1.0.7.bg.7",red);
+        fill("1.0.12.bg.12",green);fill("1.0.18.fg.18",blue);
+        description=order.DescribeDrawList(20);
+        Check(description.find(" 1.0.-1[")<description.find(" 1.0.0.bg.0[") &&
+              description.find(" 1.0.0.bg.0[")<description.find(" 1.0.7.bg.7[") &&
+              description.find(" 1.0.7.bg.7[")<description.find(" 1.0.12.bg.12[") &&
+              description.find(" 1.0.12.bg.12[")<description.find(" 1.0.18.fg.18["),
+              "numeric scene depth segments place foreground sprites above the background");
+        artc::CompositorOrderRegression::AllocationFree(order);
         order.ReleaseGl();
     }
     {

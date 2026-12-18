@@ -238,10 +238,76 @@ int ZCmp(std::string_view a, std::string_view b) {
     const long long pb = lead(b);
     if (pa == -1 && pb == -1) return a == b ? 0 : (a < b ? -1 : 1);
     if (pa != pb) return pa < pb ? -1 : 1;
-    // same leading value: compare the whole strings lexicographically
-    // (numeric tails compared on equal numbers fall back to the id text).
-    if (a == b) return 0;
-    return a < b ? -1 : 1;
+    // Same leading value: compare dot-separated id segments numerically when
+    // both are decimal integers. Scene layers are named "1.0.<lv>.<kind>.<id>"
+    // (background lv=7, CG overlays lv=12..16, foreground sprites lv=18), so a
+    // plain string compare puts "1.0.18.fg" below "1.0.7.bg" and hides sprites
+    // behind the background. Non-numeric segments still compare as text, and
+    // decimal segments with equal value fall back to their raw text so the
+    // comparator stays a strict total order (e.g. "01" vs "1").
+    auto compare_text = [](std::string_view x, std::string_view y) {
+        const auto r = x.compare(y);
+        return r < 0 ? -1 : (r > 0 ? 1 : 0);
+    };
+    struct SegNumber {
+        bool numeric = false;
+        bool negative = false;
+        std::string_view magnitude;
+    };
+    auto parse_segment = [](std::string_view s) {
+        SegNumber n;
+        if (s.empty()) return n;
+        size_t pos = 0;
+        bool negative = false;
+        if (s[0] == '-') {
+            if (s.size() == 1) return n;
+            negative = true;
+            pos = 1;
+        }
+        for (size_t k = pos; k < s.size(); ++k)
+            if (s[k] < '0' || s[k] > '9') return n;
+        while (pos + 1 < s.size() && s[pos] == '0') ++pos;
+        n.numeric = true;
+        n.magnitude = s.substr(pos);
+        n.negative = negative && !(n.magnitude.size() == 1 && n.magnitude[0] == '0');
+        return n;
+    };
+    auto compare_magnitude = [&compare_text](std::string_view x, std::string_view y) {
+        if (x.size() != y.size()) return x.size() < y.size() ? -1 : 1;
+        return compare_text(x, y);
+    };
+    size_t i = 0, j = 0;
+    for (;;) {
+        const bool enda = i >= a.size(), endb = j >= b.size();
+        if (enda || endb) {
+            if (enda && endb) return 0;
+            return enda ? -1 : 1;
+        }
+        size_t ie = a.find('.', i), je = b.find('.', j);
+        if (ie == std::string_view::npos) ie = a.size();
+        if (je == std::string_view::npos) je = b.size();
+        const std::string_view sa = a.substr(i, ie - i), sb = b.substr(j, je - j);
+        const SegNumber na = parse_segment(sa), nb = parse_segment(sb);
+        int c = 0;
+        if (na.numeric && nb.numeric) {
+            if (na.negative != nb.negative) {
+                c = na.negative ? -1 : 1;
+            } else if ((c = compare_magnitude(na.magnitude, nb.magnitude)) != 0) {
+                if (na.negative) c = -c;
+            } else {
+                // Equal numeric value ("01" vs "1"): keep a strict total order
+                // by falling back to the raw segment text.
+                c = compare_text(sa, sb);
+            }
+        } else if (na.numeric != nb.numeric) {
+            c = na.numeric ? -1 : 1;
+        } else {
+            c = compare_text(sa, sb);
+        }
+        if (c != 0) return c;
+        i = ie < a.size() ? ie + 1 : ie;
+        j = je < b.size() ? je + 1 : je;
+    }
 }
 
 // Layer hierarchy depth ("500.d.1.0" → 4 segments). Ties at the same z break
